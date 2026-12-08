@@ -1,0 +1,27 @@
+# 本仓库的自测 workflow：用一个真实 PR 验证 Action 能跑通。
+# 触发方式：在本仓库开一个 PR（哪怕只改一行），Actions 里就会出现 pr-guard。
+#
+# 注意：它引用的是本仓库自己的 @v1 标签，所以不需要把仓库设为 public；
+# 如果要让「别的项目」通过 uses 引用，仓库必须改为 public（或放到组织里）。
+
+name: pr-guard (self check)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  pr-guard:
+    name: pr-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: thejoeymills/pr-guard@v1
+        with:
+          fail_on: block
+          on_error: pass
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
