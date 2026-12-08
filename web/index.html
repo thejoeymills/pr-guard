@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PR Guard · 评审台</title>
+    <link rel="stylesheet" href="/styles.css" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236aa8ff'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' stroke='%230a0d12' stroke-width='3.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3l7 3v5.5c0 4.4-2.9 8.3-7 9.5-4.1-1.2-7-5.1-7-9.5V6l7-3z" />
+              <path d="M9 12l2.2 2.2L15.5 10" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <strong>PR Guard</strong>
+            <span>AI 只提建议 · 安全由确定性扫描阻断</span>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="seg" id="aiMode" role="group" aria-label="AI 通道演练">
+            <button type="button" data-mode="normal" class="on">AI 正常</button>
+            <button type="button" data-mode="noisy">注入噪声</button>
+            <button type="button" data-mode="down">AI 故障</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="body">
+        <aside class="rail">
+          <div class="rail-head">
+            <span>待评审</span>
+            <span class="rail-count" id="railCount">—</span>
+          </div>
+          <div class="pr-list" id="prList"></div>
+          <div class="rail-foot">
+            <div class="foot-title">误报看板 <span class="live"></span></div>
+            <div id="miniMetrics" class="mini-metrics">加载中…</div>
+          </div>
+        </aside>
+
+        <main class="main" id="main">
+          <div class="loading">加载中…</div>
+        </main>
+      </div>
+    </div>
+
+    <dialog id="waiveDialog" class="dialog">
+      <form method="dialog" id="waiveForm">
+        <h3 id="waiveTitle">记录误报并抑制</h3>
+        <p class="dialog-sub" id="waiveSub"></p>
+        <label>责任人（owner）<input name="owner" required placeholder="例如 lin.wei" /></label>
+        <label>原因<input name="reason" required placeholder="例如 这是测试端口的占位值" /></label>
+        <label>抑制天数<input name="days" type="number" min="1" max="180" value="30" /></label>
+        <div class="dialog-actions">
+          <button type="button" class="btn ghost" id="waiveCancel">取消</button>
+          <button type="submit" class="btn primary">确认</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

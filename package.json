@@ -1,0 +1,16 @@
+{
+  "name": "pr-guard",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PR 智能助手：AI 只出建议，安全由确定性扫描器硬阻断",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test --test-isolation=none \"tests/*.test.js\"",
+    "verify": "node scripts/verify.mjs",
+    "review": "node src/cli.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

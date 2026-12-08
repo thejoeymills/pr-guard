@@ -1,0 +1,45 @@
+name: 'PR Guard'
+description: '确定性安全门禁（可阻断）+ AI 代码评审建议（只评论）。零依赖，直接引用即可。'
+author: 'pr-guard'
+
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  llm_model:
+    description: '模型名（OpenAI 兼容）'
+    required: false
+    default: 'deepseek-chat'
+  llm_base_url:
+    description: '模型网关地址，例如 https://api.deepseek.com/v1；留空则使用内置启发式评审'
+    required: false
+    default: ''
+  ai_mode:
+    description: 'normal | noisy | down（noisy/down 用于演练守卫与降级）'
+    required: false
+    default: 'normal'
+  post_comments:
+    description: '是否把 AI 建议发成 PR review comment'
+    required: false
+    default: 'true'
+  fail_on:
+    description: 'block（默认，仅阻断项让 job 失败）| warn（有提示就失败）| never（只报告）'
+    required: false
+    default: 'block'
+  on_error:
+    description: '接入层自身报错时：pass（默认，不挡合并）| fail（宁可挡住也不放行）'
+    required: false
+    default: 'pass'
+
+outputs:
+  decision:
+    description: 'block | warn | pass'
+  blocking_count:
+    description: '未豁免的阻断项数量'
+  exit_code:
+    description: '实际退出码（0/1）'
+
+runs:
+  using: 'node20'
+  main: 'src/action.js'

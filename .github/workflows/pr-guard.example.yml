@@ -1,0 +1,33 @@
+# 目标仓库只需要这一个文件。
+#
+# 生效前提：
+#   1. 仓库 Settings → Secrets 里加 LLM_API_KEY（不接模型可省略，会走内置启发式评审）；
+#   2. Settings → Branches → 分支保护，把 `guard` job 设为 required check；
+#   3. 本仓库打上 v1 tag，或把下面 uses 换成具体的 commit / 分支。
+#
+# 说明：本文件命名为 *.example.yml，不会被当前演示仓库自动执行。
+
+name: pr-guard
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  guard:
+    name: pr-guard
+    runs-on: ubuntu-latest
+    steps:
+      # 不需要 actions/checkout：action 直接从 GitHub API 取 diff
+      - uses: your-org/pr-guard@v1
+        with:
+          llm_model: deepseek-chat
+          fail_on: block      # block | warn | never
+          on_error: pass      # 接入层故障时是否阻断
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          # LLM_BASE_URL 可通过 with.llm_base_url 传入，默认走 mock
