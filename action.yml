@@ -41,5 +41,5 @@ outputs:
     description: '实际退出码（0/1）'
 
 runs:
-  using: 'node20'
+  using: 'node24'
   main: 'src/action.js'
