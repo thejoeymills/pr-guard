@@ -126,6 +126,8 @@ examples/               workflow、业务规则、团队约定示例
                     否则 → PASS(exit 0)
 
 ⑧ 回写
+   状态评论（唯一一条，原地更新；按指纹分「新增 / 仍存在 / 已修复」）
+   已修复项对应的旧 review thread 自动 resolve
    review 评论（汇总 + 行内，只读去重）
    check annotations（可选，需 checks: write）
    PR 正文（描述）
@@ -168,7 +170,7 @@ examples/               workflow、业务规则、团队约定示例
 
 **预算**（`src/lib/budget.js`）：token 估算（CJK 1/字符、代码 3.5/字符）→ 上下文 − 输出预留 − 缓冲 → 风险文件优先 → 大 PR 分层（高风险逐行、其余摘要）→ 超预算整体跳过并记录。
 
-**增量**：门禁始终全量；AI 只审 `compare(lastSha...head)` 的改动；同一 sha 直接跳过。状态存在 review 正文的 `<!-- pr-guard:last-sha:... -->` 标记里，不需要数据库。
+**增量（默认关闭）**：默认每次让 AI 看完整 diff，便于判断修复是否引入新问题；开启 `incremental: true` 后只审 `compare(lastSha...head)` 的改动。状态存在 review 正文的 `<!-- pr-guard:last-sha:... -->` 标记里，不需要数据库。
 
 **分块**：按 token 切最多 3 组分别调用，合并去重；成本上限固定。
 

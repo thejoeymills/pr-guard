@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runAction, buildReview, buildStatusComment } from '../src/action.js';
+import { runAction, buildReview } from '../src/action.js';
+import { buildStatusComment } from '../src/lib/status.js';
 import { analyzePr } from '../src/lib/analyze.js';
 import { fixtureById } from '../src/fixtures/prs.js';
 import { parseUnifiedDiff } from '../src/lib/diff.js';
@@ -268,7 +269,7 @@ test('会把结论写成 check annotations', async () => {
   assert.equal(annotations[0].path, 'src/export/orders.js');
 });
 
-test('状态评论：显示当前问题与本次修复，且带机器可读标记', async () => {
+test('状态评论：区分新增/仍存在/已修复，且带机器可读标记', async () => {
   const report = await analyzePr(fixtureById(1042), { aiMode: 'down' });
   const prev = [
     { fingerprint: 'deadbeef', ruleId: 'SEC-TLS-VERIFY-OFF', file: 'src/api/client.js', line: 11, title: '关闭 TLS 证书校验' },
@@ -276,11 +277,13 @@ test('状态评论：显示当前问题与本次修复，且带机器可读标�
   const body = buildStatusComment(report, prev);
 
   assert.match(body, /PR Guard 状态 · BLOCK/);
-  assert.match(body, /门禁（可阻断）/);
-  assert.match(body, /本次修复 · 1/);
+  assert.match(body, /已修复 · 1/);
   assert.match(body, /关闭 TLS 证书校验/);
   assert.match(body, /以本条为准/);
   assert.match(body, /pr-guard:data:/);
+
+  const firstRun = buildStatusComment(report, []);
+  assert.match(firstRun, /当前问题/);
 });
 
 test('buildReview 不会把文件级建议塞成行内评论', () => {

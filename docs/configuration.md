@@ -15,6 +15,7 @@
 | `annotations` | `true` | 是否写 check annotations（需要 `checks: write`） |
 | `status_comment` | `true` | 是否维护一条原地更新的「当前状态」评论 |
 | `context` | `true` | 是否组装上下文 |
+| `incremental` | `false` | AI 只审新增改动（省 token，但视角变窄） |
 | `tool_reports` | 空 | 外部工具报告，格式 `gitleaks=leaks.json,semgrep=semgrep.json` |
 | `osv` | `false` | 是否查 OSV 漏洞库 |
 | `github_token` | 空 | 也可用环境变量 `GITHUB_TOKEN` |

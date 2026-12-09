@@ -43,6 +43,10 @@ inputs:
     description: '是否组装上下文（团队约定 / 提交意图 / 文件头部 / 调用方），默认开启'
     required: false
     default: 'true'
+  incremental:
+    description: 'AI 是否只审本次新增改动（默认 false：每次都看完整 diff，更好判断修复是否引入新问题）'
+    required: false
+    default: 'false'
   annotations:
     description: '是否把结论写成 check-run annotations（需要 checks: write）'
     required: false
