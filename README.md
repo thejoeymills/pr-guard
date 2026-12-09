@@ -231,6 +231,8 @@ node src/cli.js --file pr.json --gitleaks leaks.json --semgrep semgrep.json --os
 | GitLab | ✅ 本地可跑 | `node src/gitlab.mjs --project group/repo --iid 3` |
 | 任意 CI | ✅ | `node src/cli.js --file pr.json`，退出码即结论 |
 
+每种形态的配置步骤见 [docs/usage.md](docs/usage.md)。
+
 Action 需要的配置：`GITHUB_TOKEN`（自动）+ `LLM_API_KEY`（可选）+ 分支保护里把 `pr-guard` 设为 required check。
 
 ---
