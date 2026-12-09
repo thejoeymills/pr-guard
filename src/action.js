@@ -57,7 +57,7 @@ function parseJson(res) {
 }
 
 /** 报告 → GitHub review 请求体（纯函数，方便单测）。 */
-export function buildReview(report, { model = 'unknown' } = {}) {
+export function buildReview(report, { model = 'unknown', suggestion = null } = {}) {
   const det = report.channels.deterministic.findings;
   const ai = report.channels.ai.findings;
   const lines = [`## PR Guard · ${report.decision.status.toUpperCase()}`, '', `> ${report.decision.reason}`, ''];
@@ -88,6 +88,11 @@ export function buildReview(report, { model = 'unknown' } = {}) {
 
   if (report.channels.ai.status === 'degraded') {
     lines.push(`> ⚠ AI 通道降级：${report.channels.ai.degradedReason}。门禁结论不受影响。`, '');
+  }
+
+  // PR 描述不是空的时候不覆盖作者内容，只在这里给一份可复制的建议
+  if (suggestion) {
+    lines.push('<details><summary>建议的 PR 描述（可直接复制）</summary>', '', suggestion, '', '</details>', '');
   }
 
   lines.push(
@@ -203,9 +208,27 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
     );
 
     let commentPosted = false;
+    let descriptionUpdated = false;
+
+    // PR 描述：正文为空才自动填；作者已经写了内容就不覆盖
+    if (!String(meta.body ?? '').trim() && report.description?.text) {
+      try {
+        await github(fetchImpl, token, 'PATCH', `/repos/${repo}/pulls/${number}`, {
+          body: { body: report.description.text },
+        });
+        descriptionUpdated = true;
+        log('pr-guard: PR 正文为空，已自动生成描述');
+      } catch (err) {
+        log(`pr-guard: 自动填写描述失败（${err.status ?? '?'}），改为在评论里给建议`);
+      }
+    }
+
     if (String(input(env, 'post_comments', 'true')) === 'true' && (report.metrics.findingsTotal > 0)) {
       try {
-        const review = buildReview(report, { model: report.channels.ai.model });
+        const review = buildReview(report, {
+          model: report.channels.ai.model,
+          suggestion: descriptionUpdated ? null : report.description?.text,
+        });
         await github(fetchImpl, token, 'POST', `/repos/${repo}/pulls/${number}/reviews`, { body: review });
         commentPosted = true;
         log('pr-guard: 已发布 review comment');
@@ -225,9 +248,10 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
       decision: report.decision.status,
       blocking_count: report.metrics.blocking,
       exit_code: exitCode,
+      description_updated: descriptionUpdated,
     });
 
-    return { exitCode, report, commentPosted };
+    return { exitCode, report, commentPosted, descriptionUpdated };
   } catch (err) {
     const strict = input(env, 'on_error', 'pass') === 'fail';
     log(`pr-guard: 接入层错误：${err.message}（on_error=${strict ? 'fail' : 'pass'}）`);

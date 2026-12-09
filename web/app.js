@@ -157,6 +157,8 @@ function renderMain() {
 function renderFindings(r, detFindings, aiFindings) {
   const ai = r.channels.ai;
   return `
+    ${renderDescription(r)}
+
     <section class="section">
       <div class="section-head">
         <h3>通道 A · 确定性扫描</h3>
@@ -248,6 +250,63 @@ function renderWaived(r) {
 
 function emptyState(text) {
   return `<div class="empty"><span>✓</span><span>${escapeHtml(text)}</span></div>`;
+}
+
+/** 极简 markdown 渲染，只支持标题、列表、行内代码。 */
+function miniMarkdown(text) {
+  const out = [];
+  let inList = false;
+  const closeList = () => {
+    if (inList) {
+      out.push('</ul>');
+      inList = false;
+    }
+  };
+
+  for (const raw of String(text).split('\n')) {
+    const line = raw.trimEnd();
+    if (line.startsWith('<!--')) continue;
+    if (!line.trim()) {
+      closeList();
+      continue;
+    }
+    if (/^##\s+/.test(line)) {
+      closeList();
+      out.push(`<h4>${escapeHtml(line.replace(/^##\s+/, ''))}</h4>`);
+    } else if (/^-\s+/.test(line)) {
+      if (!inList) {
+        out.push('<ul>');
+        inList = true;
+      }
+      out.push(`<li>${inline(line.replace(/^-\s+/, ''))}</li>`);
+    } else if (/^<sub>/.test(line)) {
+      closeList();
+      out.push(`<p class="desc-foot">${inline(line.replace(/<\/?sub>/g, ''))}</p>`);
+    } else {
+      closeList();
+      out.push(`<p>${inline(line)}</p>`);
+    }
+  }
+  closeList();
+  return out.join('');
+}
+
+function inline(text) {
+  return escapeHtml(text).replace(/`([^`]+)`/g, '<code>$1</code>');
+}
+
+function renderDescription(r) {
+  const d = r.description;
+  if (!d?.text) return '';
+  return `
+    <section class="section">
+      <div class="section-head">
+        <h3>PR 描述（AI 生成）</h3>
+        <span class="tag">不参与判定</span>
+        <span class="count">${escapeHtml(d.source)} · ${d.latencyMs}ms</span>
+      </div>
+      <div class="desc-card">${miniMarkdown(d.text)}</div>
+    </section>`;
 }
 
 function reasonLabel(reason) {

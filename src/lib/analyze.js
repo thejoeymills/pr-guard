@@ -3,6 +3,7 @@ import { scanSecrets } from '../scanners/secrets.js';
 import { scanPatterns } from '../scanners/patterns.js';
 import { scanDependencies } from '../scanners/deps.js';
 import { runAiReview } from '../ai/index.js';
+import { generateDescription } from '../ai/describe.js';
 import { decide, POLICY } from './policy.js';
 import { applySuppressions } from './suppress.js';
 import { fingerprint, nowMs } from './util.js';
@@ -51,6 +52,9 @@ export async function analyzePr(pr, options = {}) {
   const aiChannel = { ...ai, findings: aiApplied.active };
   const decision = decide({ deterministic: det.active, ai: aiChannel });
 
+  // ── PR 描述（只写文字，不参与任何判定） ────────────────────────────
+  const description = await generateDescription({ pr, files }, { provider, timeoutMs });
+
   const waived = [...det.waived, ...aiApplied.waived];
 
   const report = {
@@ -89,6 +93,12 @@ export async function analyzePr(pr, options = {}) {
     },
     decision,
     waived,
+    description: {
+      text: description.text,
+      source: description.source,
+      status: description.status,
+      latencyMs: description.latencyMs,
+    },
     metrics: {
       findingsTotal: det.active.length + aiChannel.findings.length,
       deterministic: det.active.length,
@@ -98,7 +108,8 @@ export async function analyzePr(pr, options = {}) {
       blocking: decision.blocking.length,
       gateLatencyMs,
       aiLatencyMs: aiChannel.latencyMs,
-      totalLatencyMs: gateLatencyMs + aiChannel.latencyMs,
+      descriptionMs: description.latencyMs,
+      totalLatencyMs: gateLatencyMs + aiChannel.latencyMs + description.latencyMs,
     },
     files: files.map((f) => ({
       path: f.path,

@@ -26,22 +26,28 @@ function res(status, body, raw = false) {
   };
 }
 
-function fakeFetch({ diff, reviewStatus = 200, contents = null, throwOnDiff = false }) {
+function fakeFetch({ diff, reviewStatus = 200, contents = null, throwOnDiff = false, meta = META }) {
   const calls = [];
+  const patches = [];
   const fn = async (url, opts = {}) => {
     calls.push({ url, opts });
     if (url.includes('/contents/')) return res(contents ? 200 : 404, contents ?? { message: 'Not Found' });
     if (/\/pulls\/7$/.test(url)) {
+      if (opts.method === 'PATCH') {
+        patches.push(JSON.parse(opts.body));
+        return res(200, {});
+      }
       if (String(opts.headers?.accept ?? '').includes('diff')) {
         if (throwOnDiff) throw new Error('network down');
         return res(200, diff, true);
       }
-      return res(200, META);
+      return res(200, meta);
     }
     if (url.endsWith('/reviews')) return res(reviewStatus, reviewStatus === 200 ? { id: 1 } : { message: 'Forbidden' });
     return res(404, {});
   };
   fn.calls = calls;
+  fn.patches = patches;
   return fn;
 }
 
@@ -165,6 +171,25 @@ test('非 pull_request 事件直接跳过', async () => {
   const result = await runAction({ env, fetchImpl: fakeFetch({ diff: '' }), log: () => {} });
   assert.equal(result.exitCode, 0);
   assert.equal(result.skipped, true);
+});
+
+test('PR 正文为空时自动填写描述；已有正文时只给建议、不覆盖', async () => {
+  const empty = makeEnv();
+  const f1 = fakeFetch({ diff: fixtureById(1042).diff, meta: { ...META, body: '' } });
+  const r1 = await runAction({ env: empty.env, fetchImpl: f1, log: () => {} });
+
+  assert.equal(r1.descriptionUpdated, true);
+  assert.equal(f1.patches.length, 1);
+  assert.match(f1.patches[0].body, /变更摘要/);
+  assert.match(f1.patches[0].body, /pr-guard:description/);
+
+  const f2 = fakeFetch({ diff: fixtureById(1042).diff }); // META.body 有内容
+  const r2 = await runAction({ env: makeEnv().env, fetchImpl: f2, log: () => {} });
+
+  assert.equal(r2.descriptionUpdated, false);
+  assert.equal(f2.patches.length, 0);
+  const review = JSON.parse(f2.calls.find((c) => c.url.endsWith('/reviews')).opts.body);
+  assert.match(review.body, /建议的 PR 描述/);
 });
 
 test('buildReview 不会把文件级建议塞成行内评论', () => {

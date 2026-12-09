@@ -60,6 +60,18 @@ function printHuman(report) {
   console.log(`   ${badge}  ${decision.reason}`);
   console.log(`   退出码 ${decision.exitCode}（CI required check）`);
   console.log('');
+  if (report.description?.text) {
+    console.log(`   [PR 描述] ${report.description.source} · ${report.description.latencyMs}ms · 不参与判定`);
+    console.log(
+      report.description.text
+        .split('\n')
+        .filter((l) => !l.startsWith('<!--'))
+        .slice(0, 14)
+        .map((l) => `     ${l}`)
+        .join('\n'),
+    );
+    console.log('');
+  }
   console.log(`   [确定性通道] ${channels.deterministic.findings.length} 项 · ${metrics.gateLatencyMs}ms · 可阻断`);
   for (const f of channels.deterministic.findings) {
     console.log(`     ${SEVERITY_MARK[f.severity] ?? '·'} ${f.severity.toUpperCase().padEnd(8)} ${f.ruleId.padEnd(22)} ${f.file}:${f.line}`);

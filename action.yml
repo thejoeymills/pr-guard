@@ -39,6 +39,8 @@ outputs:
     description: '未豁免的阻断项数量'
   exit_code:
     description: '实际退出码（0/1）'
+  description_updated:
+    description: '是否已自动填充 PR 描述（正文为空时才会填）'
 
 runs:
   using: 'node24'

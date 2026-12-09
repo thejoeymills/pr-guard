@@ -49,7 +49,8 @@ export function parseModelJson(text) {
   return JSON.parse(body.slice(start, end + 1));
 }
 
-export async function callModel({ pr, files, deterministic }, { baseUrl, apiKey, model, timeoutMs = 12000 }) {
+/** 通用的一次 JSON 对话调用，供「代码评审」和「PR 描述」两个用途复用。 */
+export async function chatJson({ system, user, baseUrl, apiKey, model, timeoutMs = 12000 }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -61,8 +62,8 @@ export async function callModel({ pr, files, deterministic }, { baseUrl, apiKey,
         temperature: 0.1,
         response_format: { type: 'json_object' },
         messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: buildUserPrompt({ pr, files, deterministic }) },
+          { role: 'system', content: system },
+          { role: 'user', content: user },
         ],
       }),
       signal: controller.signal,
@@ -74,4 +75,15 @@ export async function callModel({ pr, files, deterministic }, { baseUrl, apiKey,
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function callModel({ pr, files, deterministic }, { baseUrl, apiKey, model, timeoutMs = 12000 }) {
+  return chatJson({
+    system: SYSTEM_PROMPT,
+    user: buildUserPrompt({ pr, files, deterministic }),
+    baseUrl,
+    apiKey,
+    model,
+    timeoutMs,
+  });
 }
