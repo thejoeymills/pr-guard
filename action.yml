@@ -47,6 +47,10 @@ inputs:
     description: '是否把结论写成 check-run annotations（需要 checks: write）'
     required: false
     default: 'true'
+  status_comment:
+    description: '是否维护一条原地更新的「当前状态」评论（推荐开启）'
+    required: false
+    default: 'true'
   osv:
     description: '是否用 OSV.dev 实时查询依赖漏洞（需要外网）'
     required: false

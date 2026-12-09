@@ -207,6 +207,101 @@ export async function loadLastReviewedSha(fetchImpl, token, repo, number, log) {
   return null;
 }
 
+const STATUS_MARKER = '<!-- pr-guard:status -->';
+const STATUS_DATA = /<!-- pr-guard:data:([A-Za-z0-9+/=]+) -->/;
+
+const STATUS_ICON = { critical: '✖', high: '✖', medium: '▲', low: '·', info: '·' };
+
+/** 生成「当前状态」评论：永远只有一条，每次运行原地覆盖。 */
+export function buildStatusComment(report, previous = [], now = new Date()) {
+  const det = report.channels.deterministic.findings;
+  const ai = report.channels.ai.findings;
+  const current = [...det, ...ai];
+  const currentFps = new Set(current.map((f) => f.fingerprint));
+  const fixed = previous.filter((p) => !currentFps.has(p.fingerprint));
+  const time = now.toISOString().replace('T', ' ').slice(0, 16);
+  const sha = String(report.pr.headSha ?? '').slice(0, 7) || 'unknown';
+
+  const lines = [
+    STATUS_MARKER,
+    `## PR Guard 状态 · ${report.decision.status.toUpperCase()}`,
+    '',
+    `> 更新于 ${time} · 提交 \`${sha}\` · **以本条为准**（下方历史评论仅作记录）`,
+    '',
+  ];
+
+  if (det.length) {
+    lines.push(`**门禁（可阻断）· ${det.length}**`, '');
+    for (const f of det) lines.push(`- ${STATUS_ICON[f.severity] ?? '·'} \`${f.ruleId}\` ${f.file}:${f.line} — ${f.title}`);
+    lines.push('');
+  } else {
+    lines.push('**门禁：通过**（没有未豁免的阻断项）', '');
+  }
+
+  if (ai.length) {
+    lines.push(`**AI 建议（不阻断）· ${ai.length}**`, '');
+    for (const f of ai) {
+      lines.push(`- ${STATUS_ICON[f.severity] ?? '·'} ${f.title} — ${f.file}:${f.line}（置信 ${Math.round(f.confidence * 100)}%）`);
+    }
+    lines.push('');
+  }
+
+  if (fixed.length) {
+    lines.push(`**本次修复 · ${fixed.length}**`, '');
+    for (const f of fixed.slice(0, 20)) lines.push(`- ✅ \`${f.ruleId}\` ${f.file}:${f.line} — ${f.title}`);
+    lines.push('');
+  }
+
+  if (report.channels.ai.status === 'degraded') {
+    lines.push(`> ⚠ AI 通道降级：${report.channels.ai.degradedReason}。门禁结论不受影响。`, '');
+  }
+
+  lines.push(
+    `<sub>模型 ${report.channels.ai.model} · 门禁 ${report.metrics.gateLatencyMs}ms · AI ${report.metrics.aiLatencyMs}ms${
+      report.cost ? ` · 约 ¥${report.cost.amount}` : ''
+    }</sub>`,
+    '',
+    `<!-- pr-guard:data:${Buffer.from(
+      JSON.stringify({
+        headSha: report.pr.headSha ?? '',
+        findings: current.map((f) => ({ fingerprint: f.fingerprint, ruleId: f.ruleId, file: f.file, line: f.line, title: f.title })),
+      }),
+    ).toString('base64')} -->`,
+  );
+
+  return lines.join('\n');
+}
+
+function parseStatusData(body) {
+  const m = STATUS_DATA.exec(String(body ?? ''));
+  if (!m) return null;
+  try {
+    return JSON.parse(Buffer.from(m[1], 'base64').toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+/** 找到并更新状态评论；不存在则创建。 */
+async function upsertStatusComment(fetchImpl, token, repo, number, report, log) {
+  const listRes = await github(fetchImpl, token, 'GET', `/repos/${repo}/issues/${number}/comments?per_page=100`);
+  const list = JSON.parse(listRes.text || '[]');
+  const existing = Array.isArray(list) ? list.find((c) => String(c.body ?? '').includes(STATUS_MARKER)) : null;
+  const previous = existing ? parseStatusData(existing.body)?.findings ?? [] : [];
+  const body = buildStatusComment(report, previous);
+
+  if (existing?.id) {
+    await github(fetchImpl, token, 'PATCH', `/repos/${repo}/issues/comments/${existing.id}`, { body: { body } });
+  } else {
+    await github(fetchImpl, token, 'POST', `/repos/${repo}/issues/${number}/comments`, { body: { body } });
+  }
+
+  const currentFps = new Set(
+    [...report.channels.deterministic.findings, ...report.channels.ai.findings].map((f) => f.fingerprint),
+  );
+  return { updated: Boolean(existing), fixed: previous.filter((p) => !currentFps.has(p.fingerprint)).length };
+}
+
 /** 把结论写成 check-run annotations，GitHub 会在 diff 里直接标出来。 */
 async function postAnnotations(fetchImpl, token, repo, report, log) {
   if (!report.pr.headSha) return false;
@@ -471,6 +566,18 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
       if (annotationsPosted) log('pr-guard: 已写入 check annotations');
     }
 
+    // 当前状态评论：永远只有一条，每次运行原地更新，便于看"现在还剩什么"
+    let statusCommentPosted = false;
+    if (String(input(env, 'status_comment', 'true')) === 'true') {
+      try {
+        const status = await upsertStatusComment(fetchImpl, token, repo, number, report, log);
+        statusCommentPosted = true;
+        log(`pr-guard: 状态评论已${status.updated ? '更新' : '创建'}，本次修复 ${status.fixed} 项`);
+      } catch (err) {
+        log(`pr-guard: 状态评论写入失败（${err.status ?? '?'}）`);
+      }
+    }
+
     const failOn = input(env, 'fail_on', 'block');
     let exitCode = 0;    if (failOn === 'never') exitCode = 0;
     else if (failOn === 'warn') exitCode = report.decision.status === 'pass' ? 0 : 1;
@@ -483,7 +590,7 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
       description_updated: descriptionUpdated,
     });
 
-    return { exitCode, report, commentPosted, descriptionUpdated, annotationsPosted };
+    return { exitCode, report, commentPosted, descriptionUpdated, annotationsPosted, statusCommentPosted };
   } catch (err) {
     const strict = err.config === true || input(env, 'on_error', 'pass') === 'fail';
     log(`pr-guard: 接入层错误：${err.message}（on_error=${strict ? 'fail' : 'pass'}）`);

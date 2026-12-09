@@ -13,6 +13,7 @@
 | `on_error` | `pass` | 接入层异常时是否阻断 |
 | `post_comments` | `true` | 是否发 review 评论 |
 | `annotations` | `true` | 是否写 check annotations（需要 `checks: write`） |
+| `status_comment` | `true` | 是否维护一条原地更新的「当前状态」评论 |
 | `context` | `true` | 是否组装上下文 |
 | `tool_reports` | 空 | 外部工具报告，格式 `gitleaks=leaks.json,semgrep=semgrep.json` |
 | `osv` | `false` | 是否查 OSV 漏洞库 |
