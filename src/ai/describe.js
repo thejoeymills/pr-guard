@@ -131,14 +131,16 @@ export async function generateDescription({ pr, files }, { provider = null, time
         .map((f) => `${f.path}（${kindOf(f)}，+${f.addedCount}/−${f.removedCount}）\n${f.added.map((l) => `  ${l.text}`).join('\n')}`)
         .join('\n\n')
         .slice(0, 8000);
-      data = await chatJson({
+      const { data: parsed } = await chatJson({
         system: SYSTEM_PROMPT,
         user: `PR 标题：${pr.title}\nPR 描述：${pr.description || '（空）'}\n\n改动：\n${fileList}`,
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
         model: provider.model,
+        api: provider.api ?? 'auto',
         timeoutMs,
       });
+      data = parsed;
       source = provider.model;
     } catch {
       data = null; // 模型失败就退回本地启发式，描述功能不参与任何判定

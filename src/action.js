@@ -183,6 +183,8 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
     const baseUrl = input(env, 'llm_base_url') || env.LLM_BASE_URL || '';
     const apiKey = env.LLM_API_KEY ?? '';
     const model = input(env, 'llm_model') || env.LLM_MODEL || 'deepseek-chat';
+    const api = input(env, 'llm_api') || env.LLM_API || 'auto';
+    const timeoutMs = Number(input(env, 'llm_timeout_ms') || env.LLM_TIMEOUT_MS || 20000) || 20000;
 
     const report = await analyzePr(
       {
@@ -200,7 +202,8 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
       {
         aiMode: input(env, 'ai_mode', 'normal'),
         suppressions,
-        provider: baseUrl && apiKey ? { baseUrl, apiKey, model } : null,
+        timeoutMs,
+        provider: baseUrl && apiKey ? { baseUrl, apiKey, model, api } : null,
       },
     );
 

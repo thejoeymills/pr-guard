@@ -50,12 +50,117 @@ export function parseModelJson(text) {
 }
 
 /**
- * 通用的一次 JSON 对话调用，供「代码评审」和「PR 描述」两个用途复用。
+ * 通用的一次 JSON 调用，同时支持两种 OpenAI 协议：
  *
- * 兼容性处理：不少中转站不支持 response_format=json_object，会直接 400。
- * 这里先带 response_format 试一次，失败再不带参数重试一次 —— 只对 400/422 重试，
- * 鉴权失败、限流、超时都立刻抛出，避免把「key 错了」误判成「格式不支持」。
+ *   chat       POST /chat/completions   { messages }            → choices[0].message.content
+ *   responses  POST /responses          { input, instructions } → output[].content[].text
+ *
+ * api = 'chat' | 'responses' | 'auto'
+ * auto 会先试 chat，遇到 400/404/405 再试 responses —— 中转站两种都可能只开一种。
+ *
+ * 另外两处兼容：
+ *   - 不支持 response_format / text.format 时，去掉参数重试一次；
+ *   - 鉴权失败（401/403）、限流（429）、超时立即抛出，不做无谓重试。
  */
+
+function extractText(payload) {
+  if (typeof payload?.output_text === 'string') return payload.output_text;
+  const content = payload?.choices?.[0]?.message?.content;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(payload?.output)) {
+    const parts = [];
+    for (const item of payload.output) {
+      for (const c of item?.content ?? []) {
+        if (typeof c?.text === 'string') parts.push(c.text);
+        else if (typeof c?.output_text === 'string') parts.push(c.output_text);
+      }
+    }
+    if (parts.length) return parts.join('\n');
+  }
+  return '';
+}
+
+async function postJson({ fetchImpl, url, apiKey, body, timeoutMs }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).slice(0, 160);
+      const err = new Error(`模型返回 HTTP ${res.status}${detail ? `：${detail}` : ''}`);
+      err.status = res.status;
+      throw err;
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callChatMode({ system, user, baseUrl, apiKey, model, timeoutMs, fetchImpl }) {
+  const url = `${baseUrl.replace(/\/$/, '')}/chat/completions`;
+  let lastError = null;
+
+  for (const jsonMode of [true, false]) {
+    try {
+      const payload = await postJson({
+        fetchImpl,
+        url,
+        apiKey,
+        timeoutMs,
+        body: {
+          model,
+          temperature: 0.1,
+          ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: user },
+          ],
+        },
+      });
+      return { data: parseModelJson(extractText(payload)), mode: 'chat' };
+    } catch (err) {
+      lastError = err;
+      if (jsonMode && (err.status === 400 || err.status === 422)) continue;
+      throw err;
+    }
+  }
+  throw lastError ?? new Error('chat/completions 调用失败');
+}
+
+async function callResponsesMode({ system, user, baseUrl, apiKey, model, timeoutMs, fetchImpl }) {
+  const url = `${baseUrl.replace(/\/$/, '')}/responses`;
+  let lastError = null;
+
+  for (const jsonMode of [true, false]) {
+    try {
+      const payload = await postJson({
+        fetchImpl,
+        url,
+        apiKey,
+        timeoutMs,
+        body: {
+          model,
+          instructions: system,
+          input: user,
+          ...(jsonMode ? { text: { format: { type: 'json_object' } } } : {}),
+        },
+      });
+      return { data: parseModelJson(extractText(payload)), mode: 'responses' };
+    } catch (err) {
+      lastError = err;
+      if (jsonMode && (err.status === 400 || err.status === 422)) continue;
+      throw err;
+    }
+  }
+  throw lastError ?? new Error('responses 调用失败');
+}
+
 export async function chatJson({
   system,
   user,
@@ -64,55 +169,39 @@ export async function chatJson({
   model,
   timeoutMs = 12000,
   fetchImpl = fetch,
+  api = 'auto',
 }) {
-  const url = `${baseUrl.replace(/\/$/, '')}/chat/completions`;
-  const buildBody = (jsonMode) => ({
-    model,
-    temperature: 0.1,
-    ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: user },
-    ],
-  });
+  const wantResponses = api === 'responses';
+  const modes = wantResponses ? ['responses'] : api === 'chat' ? ['chat'] : ['chat', 'responses'];
 
   let lastError = null;
-  for (const jsonMode of [true, false]) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+  for (const mode of modes) {
     try {
-      const res = await fetchImpl(url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify(buildBody(jsonMode)),
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        const detail = (await res.text().catch(() => '')).slice(0, 160);
-        const err = new Error(`模型返回 HTTP ${res.status}${detail ? `：${detail}` : ''}`);
-        err.status = res.status;
-        throw err;
-      }
-      const payload = await res.json();
-      return parseModelJson(payload?.choices?.[0]?.message?.content ?? '');
+      const args = { system, user, baseUrl, apiKey, model, timeoutMs, fetchImpl };
+      return mode === 'chat' ? await callChatMode(args) : await callResponsesMode(args);
     } catch (err) {
       lastError = err;
-      if (jsonMode && (err.status === 400 || err.status === 422)) continue;
+      // 只有「接口不存在 / 参数不认」才换一种协议；鉴权、限流、超时直接失败
+      const retryable = [400, 404, 405].includes(err.status);
+      if (mode === 'chat' && modes.length > 1 && retryable) continue;
       throw err;
-    } finally {
-      clearTimeout(timer);
     }
   }
   throw lastError ?? new Error('模型调用失败');
 }
 
-export async function callModel({ pr, files, deterministic }, { baseUrl, apiKey, model, timeoutMs = 12000 }) {
-  return chatJson({
+export async function callModel(
+  { pr, files, deterministic },
+  { baseUrl, apiKey, model, timeoutMs = 12000, api = 'auto' },
+) {
+  const { data } = await chatJson({
     system: SYSTEM_PROMPT,
     user: buildUserPrompt({ pr, files, deterministic }),
     baseUrl,
     apiKey,
     model,
     timeoutMs,
+    api,
   });
+  return data;
 }

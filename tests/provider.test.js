@@ -45,7 +45,8 @@ test('中转站不支持 response_format 时自动去掉参数重试', async () 
     fetchImpl,
   });
 
-  assert.deepEqual(out, { ok: true });
+  assert.deepEqual(out.data, { ok: true });
+  assert.equal(out.mode, 'chat');
   assert.equal(calls.length, 2);
   assert.equal(calls[1].response_format, undefined);
 });
@@ -62,4 +63,63 @@ test('鉴权失败（401）不重试，直接抛出', async () => {
     /401/,
   );
   assert.equal(calls, 1);
+});
+
+test('Responses 协议：chat 接口 404 时自动切到 /responses 并解析 output', async () => {
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    if (url.endsWith('/chat/completions')) {
+      return { ok: false, status: 404, text: async () => 'not found' };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => '',
+      json: async () => ({
+        output: [{ type: 'message', content: [{ type: 'output_text', text: '{"ok":true}' }] }],
+      }),
+    };
+  };
+
+  const out = await chatJson({
+    system: 's',
+    user: 'u',
+    baseUrl: 'http://192.168.31.144:8790/api/v1',
+    apiKey: 'k',
+    model: 'm',
+    fetchImpl,
+  });
+
+  assert.equal(out.mode, 'responses');
+  assert.deepEqual(out.data, { ok: true });
+  assert.ok(urls.some((u) => u.endsWith('/responses')));
+  assert.ok(!urls.some((u) => u.includes('/chat/completions') && u.includes('/responses')));
+});
+
+test('显式指定 responses 时不会先去试 chat', async () => {
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    return {
+      ok: true,
+      status: 200,
+      text: async () => '',
+      json: async () => ({ output_text: '{"ok":true}' }),
+    };
+  };
+
+  const out = await chatJson({
+    system: 's',
+    user: 'u',
+    baseUrl: 'http://x/api/v1',
+    apiKey: 'k',
+    model: 'm',
+    api: 'responses',
+    fetchImpl,
+  });
+
+  assert.equal(out.mode, 'responses');
+  assert.equal(urls.length, 1);
+  assert.ok(urls[0].endsWith('/responses'));
 });

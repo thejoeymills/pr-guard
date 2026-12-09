@@ -12,9 +12,17 @@ inputs:
     required: false
     default: 'deepseek-chat'
   llm_base_url:
-    description: '模型网关地址，例如 https://api.deepseek.com/v1；留空则使用内置启发式评审'
+    description: '模型网关地址，例如 https://api.deepseek.com/v1 或 http://192.168.1.10:8790/api/v1；留空则使用内置启发式评审'
     required: false
     default: ''
+  llm_api:
+    description: '接口协议：auto（默认，先试 chat 再试 responses）| chat | responses'
+    required: false
+    default: 'auto'
+  llm_timeout_ms:
+    description: '单次模型调用超时（毫秒），默认 20000'
+    required: false
+    default: '20000'
   ai_mode:
     description: 'normal | noisy | down（noisy/down 用于演练守卫与降级）'
     required: false
