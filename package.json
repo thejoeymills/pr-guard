@@ -2,8 +2,24 @@
   "name": "pr-guard",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "type": "module",
-  "description": "PR 智能助手：AI 只出建议，安全由确定性扫描器硬阻断",
+  "description": "AI 辅助的 PR 审查：自动生成描述、初步代码审查；AI 建议不阻断合并，安全问题强阻断",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/thejoeymills/pr-guard.git"
+  },
+  "homepage": "https://github.com/thejoeymills/pr-guard#readme",
+  "bugs": {
+    "url": "https://github.com/thejoeymills/pr-guard/issues"
+  },
+  "keywords": [
+    "code-review",
+    "pull-request",
+    "ci",
+    "security",
+    "llm"
+  ],
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test --test-isolation=none \"tests/*.test.js\"",

@@ -254,3 +254,11 @@ Action 需要的配置：`GITHUB_TOKEN`（自动）+ `LLM_API_KEY`（可选）+ 
 - 增量状态存在评论里，force push/rebase 时退化为全量；
 - GitHub App 只服务 GitHub；GitLab 用适配器，其他平台用 CLI 兜底；
 - 看板不做，直接用平台自带的 MR/PR 列表与 pipeline 记录。
+
+---
+
+## 13. 贡献与协议
+
+- 贡献流程见 [CONTRIBUTING.md](CONTRIBUTING.md)；
+- 配置项（Action 输入、环境变量、仓库内文件）见 [docs/configuration.md](docs/configuration.md)；
+- 许可证：[MIT](LICENSE)。
