@@ -179,8 +179,10 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
     }
 
     const suppressions = await loadSuppressions(fetchImpl, token, repo, meta.base?.sha);
-    const baseUrl = input(env, 'llm_base_url');
+    // 支持两种配置方式：with.llm_base_url，或直接给环境变量 LLM_BASE_URL
+    const baseUrl = input(env, 'llm_base_url') || env.LLM_BASE_URL || '';
     const apiKey = env.LLM_API_KEY ?? '';
+    const model = input(env, 'llm_model') || env.LLM_MODEL || 'deepseek-chat';
 
     const report = await analyzePr(
       {
@@ -198,7 +200,7 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
       {
         aiMode: input(env, 'ai_mode', 'normal'),
         suppressions,
-        provider: baseUrl && apiKey ? { baseUrl, apiKey, model: input(env, 'llm_model', 'deepseek-chat') } : null,
+        provider: baseUrl && apiKey ? { baseUrl, apiKey, model } : null,
       },
     );
 
