@@ -177,6 +177,11 @@ function renderFindings(r, detFindings, aiFindings) {
       ${ai.summary ? `<div class="waived-note">${escapeHtml(ai.summary)}</div>` : ''}
       ${aiFindings.length ? aiFindings.map((f) => findingCard(f, true)).join('') : emptyState('没有额外建议。')}
       ${
+        ai.truncated?.length
+          ? `<div class="waived-note">${ai.truncated.length} 个文件超过 400 行，AI 只看了前 400 行（确定性扫描不受影响）。</div>`
+          : ''
+      }
+      ${
         ai.dropped.length
           ? `<div class="waived-note">守卫拦截了 ${ai.dropped.length} 条异常输出（${[
               ...new Set(ai.dropped.map((d) => d.reason)),

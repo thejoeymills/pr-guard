@@ -13,6 +13,8 @@
 import { clamp, truncate } from '../lib/util.js';
 
 export const AI_MAX_FINDINGS = 8;
+/** 置信度低于这个值的建议直接丢弃——宁可少说，也不制造噪音。 */
+export const MIN_CONFIDENCE = 0.35;
 
 const SEVERITIES = new Set(['info', 'low', 'medium', 'high', 'critical']);
 const CATEGORIES = new Set([
@@ -73,6 +75,11 @@ export function guardAiFindings(rawFindings, files, deterministicFindings = []) 
     }
 
     const { severity, downgraded } = normalizeSeverity(raw.severity);
+    const confidence = clamp(Number(raw.confidence ?? 0.5), 0, 0.95);
+    if (confidence < MIN_CONFIDENCE) {
+      dropped.push({ reason: 'low-confidence', file, line, confidence });
+      continue;
+    }
     const key = `${file}:${line}:${category}:${title}`;
     if (seen.has(key)) {
       dropped.push({ reason: 'duplicate', file, line });
@@ -99,7 +106,7 @@ export function guardAiFindings(rawFindings, files, deterministicFindings = []) 
       evidence: truncate(raw.evidence ?? '', 200),
       why,
       fix: truncate(raw.suggestion ?? '', 300),
-      confidence: clamp(Number(raw.confidence ?? 0.5), 0, 0.95),
+      confidence,
       severityDowngraded: downgraded,
       originalSeverity: downgraded ? String(raw.severity) : undefined,
     });

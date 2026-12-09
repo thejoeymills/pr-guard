@@ -85,3 +85,29 @@ export function scanDependencies(files) {
 }
 
 export { CVE_DB };
+
+/** 从 diff 里抽出「包名 + 版本 + 位置」，供 OSV 等外部漏洞库查询。 */
+export function extractPackages(files) {
+  const out = [];
+  const seen = new Set();
+  for (const file of files) {
+    const isPackageJson = /(^|\/)package\.json$/.test(file.path);
+    const isRequirements = /(^|\/)requirements[\w.-]*\.txt$/.test(file.path);
+    if (!isPackageJson && !isRequirements) continue;
+
+    for (const { line, text } of file.added) {
+      const m = isPackageJson ? NPM_DEP.exec(text) : PY_DEP.exec(text);
+      if (!m) continue;
+      const [, name, spec] = m;
+      if (['version', 'name', 'main', 'license'].includes(name)) continue;
+      const version = parseVersion(spec);
+      if (!version) continue;
+      const ecosystem = isPackageJson ? 'npm' : 'PyPI';
+      const key = `${ecosystem}:${name}@${version.join('.')}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name, version: version.join('.'), ecosystem, file: file.path, line });
+    }
+  }
+  return out;
+}

@@ -20,6 +20,7 @@ export function parseUnifiedDiff(diff = '') {
         previousPath: m ? m[1] : null,
         status: 'modified',
         added: [],
+        context: [],
         addedCount: 0,
         removedCount: 0,
         hunks: [],
@@ -61,6 +62,8 @@ export function parseUnifiedDiff(diff = '') {
     } else if (raw.startsWith('-')) {
       cur.removedCount += 1;
     } else if (raw.startsWith(' ')) {
+      // 上下文行：不进扫描，但保留下来给 AI 看「改动前后是什么」
+      cur.context.push({ line: newLine, text: raw.slice(1) });
       newLine += 1;
     } else if (raw.startsWith('\\')) {
       // "\ No newline at end of file"

@@ -35,6 +35,22 @@ inputs:
     description: '读取 PR 与发表评论用的 token。workflow 里传 secrets.GITHUB_TOKEN 或 github.token'
     required: false
     default: ''
+  tool_reports:
+    description: '外部扫描工具的 JSON 报告，逗号分隔，格式 tool=path，例如 gitleaks=leaks.json,semgrep=semgrep.json（需要先 checkout）'
+    required: false
+    default: ''
+  context:
+    description: '是否组装上下文（团队约定 / 提交意图 / 文件头部 / 调用方），默认开启'
+    required: false
+    default: 'true'
+  annotations:
+    description: '是否把结论写成 check-run annotations（需要 checks: write）'
+    required: false
+    default: 'true'
+  osv:
+    description: '是否用 OSV.dev 实时查询依赖漏洞（需要外网）'
+    required: false
+    default: 'false'
   fail_on:
     description: 'block（默认，仅阻断项让 job 失败）| warn（有提示就失败）| never（只报告）'
     required: false

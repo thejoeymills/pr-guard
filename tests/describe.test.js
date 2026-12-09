@@ -43,6 +43,11 @@ test('依赖变更与缺测试会写进风险提示', () => {
   assert.ok(data.risks.some((r) => /依赖/.test(r)));
 });
 
+test('描述会参考提交记录', async () => {
+  const d = await generateDescription({ pr, files, commits: ['feat: 订单导出', 'fix: 补导出测试'] });
+  assert.match(d.text, /2 个提交/);
+});
+
 test('模型不可用时退回本地生成，不抛异常', async () => {
   const d = await generateDescription(
     { pr, files },

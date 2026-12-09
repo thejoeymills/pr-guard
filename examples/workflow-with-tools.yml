@@ -1,0 +1,43 @@
+# 带外部扫描工具的集成示例。
+#
+# 工具先产出 JSON，pr-guard 负责归一化 + 判定 + 回写。
+# 为什么不把工具塞进 action 里：版本、安装方式、运行环境都会变，绑定进去只会变脆。
+
+name: pr-guard (with tools)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      # 需要用工具时必须有代码在工作区
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: gitleaks
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.18.4/gitleaks_8.18.4_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks detect --no-git --redact --report-format json --report-path leaks.json || true
+
+      - name: semgrep
+        run: |
+          pip install --quiet semgrep
+          semgrep --config p/ci --json --quiet . > semgrep.json || true
+
+      - uses: thejoeymills/pr-guard@v1
+        with:
+          tool_reports: gitleaks=leaks.json,semgrep=semgrep.json
+          osv: 'true'
+          fail_on: block
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: https://api.deepseek.com/v1

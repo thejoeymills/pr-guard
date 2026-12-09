@@ -21,9 +21,13 @@ function parseArgs(argv) {
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--json') args.json = true;
+    else if (a === '--osv') args.osv = true;
     else if (a === '--ai') args.ai = argv[++i];
     else if (a === '--fail-on') args.failOn = argv[++i];
     else if (a === '--file') args.file = argv[++i];
+    else if (a === '--gitleaks') args.gitleaks = argv[++i];
+    else if (a === '--semgrep') args.semgrep = argv[++i];
+    else if (a === '--rules') args.rules = argv[++i];
     else if (!a.startsWith('--')) args._.push(a);
   }
   return args;
@@ -73,6 +77,12 @@ function printHuman(report) {
     console.log('');
   }
   console.log(`   [确定性通道] ${channels.deterministic.findings.length} 项 · ${metrics.gateLatencyMs}ms · 可阻断`);
+  if (report.tools?.length) {
+    console.log(`   外部工具：${report.tools.map((t) => `${t.tool} ${t.findings} 项（丢弃 ${t.dropped}）`).join('；')}`);
+  }
+  if (report.osv?.queried) {
+    console.log(`   OSV：查询 ${report.osv.queried} 个依赖${report.osv.errors.length ? `，失败 ${report.osv.errors.length}` : ''}`);
+  }
   for (const f of channels.deterministic.findings) {
     console.log(`     ${SEVERITY_MARK[f.severity] ?? '·'} ${f.severity.toUpperCase().padEnd(8)} ${f.ruleId.padEnd(22)} ${f.file}:${f.line}`);
     console.log(`       ${f.title}`);
@@ -95,15 +105,34 @@ function printHuman(report) {
     console.log('');
     console.log(`   [AI 输出被拦截] ${channels.ai.dropped.length} 条：${[...new Set(channels.ai.dropped.map((d) => d.reason))].join(', ')}`);
   }
+  if (report.ignored?.length) {
+    console.log('');
+    console.log(`   [行内忽略] ${report.ignored.length} 项（代码里写了 pr-guard-ignore）`);
+  }
   console.log('');
 }
 
 const args = parseArgs(process.argv.slice(2));
 try {
   const pr = loadPr(args);
+
+  const toolReports = [];
+  for (const [tool, path] of [
+    ['gitleaks', args.gitleaks],
+    ['semgrep', args.semgrep],
+  ]) {
+    if (!path) continue;
+    toolReports.push({ tool, payload: JSON.parse(readFileSync(resolve(path), 'utf8')) });
+  }
+
+  const customRules = args.rules ? JSON.parse(readFileSync(resolve(args.rules), 'utf8')) : [];
+
   const report = await analyzePr(pr, {
     aiMode: args.ai ?? 'normal',
     suppressions: loadSuppressions(),
+    toolReports,
+    customRules,
+    osv: Boolean(args.osv),
   });
 
   if (args.json) {

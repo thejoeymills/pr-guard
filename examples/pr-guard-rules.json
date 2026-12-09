@@ -1,0 +1,29 @@
+[
+  {
+    "id": "BIZ-001",
+    "title": "禁止直接调用支付 SDK",
+    "pattern": "from ['\"]pay-sdk['\"]|require\\(['\"]pay-sdk['\"]\\)",
+    "severity": "high",
+    "blocking": true,
+    "why": "支付调用必须走统一网关，直连会绕过风控与对账。",
+    "fix": "改用内部 payments 模块。"
+  },
+  {
+    "id": "BIZ-002",
+    "title": "内部 ID 必须以 org_ 开头",
+    "pattern": "userId\\s*[:=]\\s*['\"](?!org_)[A-Za-z0-9]+['\"]",
+    "severity": "medium",
+    "blocking": false,
+    "why": "跨租户 ID 规则由平台统一约定。",
+    "fix": "生成 ID 时使用 org_ 前缀。"
+  },
+  {
+    "id": "BIZ-003",
+    "title": "日志中出现手机号",
+    "pattern": "console\\.log\\([^)]*1[3-9]\\d{9}",
+    "severity": "high",
+    "blocking": true,
+    "why": "手机号属于个人信息，写入日志违反数据合规要求。",
+    "fix": "打码后再记录，或改用结构化日志的脱敏字段。"
+  }
+]

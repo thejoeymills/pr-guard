@@ -8,6 +8,7 @@
     "start": "node src/server.js",
     "test": "node --test --test-isolation=none \"tests/*.test.js\"",
     "verify": "node scripts/verify.mjs",
+    "eval": "node scripts/eval.mjs",
     "ping-llm": "node scripts/ping-llm.mjs",
     "review": "node src/cli.js"
   },

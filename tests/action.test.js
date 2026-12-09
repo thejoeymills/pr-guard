@@ -84,6 +84,7 @@ test('阻断 PR：job 退出码 1，评论以 COMMENT 提交，输出写入 GITH
 
   const reviewCall = fetchImpl.calls.find((c) => c.url.endsWith('/reviews'));
   assert.ok(reviewCall, '应该发一次 review');
+  assert.ok(fetchImpl.calls.some((c) => c.url.includes('/pulls/7/comments')), '应该读取历史评论做去重');
   const body = JSON.parse(reviewCall.opts.body);
   assert.equal(body.event, 'COMMENT');
   assert.equal(body.commit_id, 'head123');
@@ -217,6 +218,53 @@ test('正文是上次自动生成的（带标记）时，会覆盖更新而不�
   assert.equal(result.descriptionUpdated, true);
   assert.equal(fetchImpl.patches.length, 1);
   assert.match(fetchImpl.patches[0].body, /变更摘要/);
+});
+
+test('行内评论去重：已发过的指纹不再重复发，汇总仍更新', () => {
+  const report = {
+    pr: { headSha: 'sha' },
+    decision: { status: 'warn', reason: '仅建议' },
+    channels: {
+      deterministic: { findings: [], status: 'pass' },
+      ai: {
+        status: 'ok',
+        findings: [
+          { anchor: 'line', file: 'a.js', line: 3, severity: 'low', title: 't1', why: 'w', fix: 'f', confidence: 0.5, ruleId: 'AI-REVIEW', fingerprint: 'aaaaaaaaaaaa' },
+          { anchor: 'line', file: 'a.js', line: 5, severity: 'low', title: 't2', why: 'w', fix: 'f', confidence: 0.5, ruleId: 'AI-REVIEW', fingerprint: 'bbbbbbbbbbbb' },
+        ],
+        degradedReason: null,
+      },
+    },
+    waived: [],
+    metrics: { gateLatencyMs: 1, aiLatencyMs: 2 },
+  };
+
+  const review = buildReview(report, { existingFingerprints: new Set(['aaaaaaaaaaaa']) });
+  assert.equal(review.comments.length, 1);
+  assert.equal(review.comments[0].line, 5);
+  assert.match(review.comments[0].body, /pr-guard:fp:bbbbbbbbbbbb/);
+  assert.match(review.body, /以此为准/);
+});
+
+test('会把结论写成 check annotations', async () => {
+  const base = fakeFetch({ diff: fixtureById(1042).diff });
+  const checkBodies = [];
+  const fetchImpl = async (url, opts = {}) => {
+    if (url.endsWith('/check-runs')) {
+      checkBodies.push(JSON.parse(opts.body));
+      return { ok: true, status: 200, text: async () => '{}' };
+    }
+    return base(url, opts);
+  };
+
+  const result = await runAction({ env: makeEnv().env, fetchImpl, log: () => {} });
+
+  assert.equal(result.annotationsPosted, true);
+  assert.equal(checkBodies.length, 1);
+  const annotations = checkBodies[0].output.annotations;
+  assert.ok(annotations.length >= 2);
+  assert.equal(annotations[0].annotation_level, 'failure');
+  assert.equal(annotations[0].path, 'src/export/orders.js');
 });
 
 test('buildReview 不会把文件级建议塞成行内评论', () => {

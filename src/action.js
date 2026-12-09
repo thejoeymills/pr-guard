@@ -17,6 +17,9 @@
 
 import { readFileSync, appendFileSync } from 'node:fs';
 import { analyzePr } from './lib/analyze.js';
+import { parseUnifiedDiff } from './lib/diff.js';
+import { gatherContext, loadCommitSubjects } from './ai/context.js';
+import { ghFetchWithRetry } from './lib/gh-fetch.js';
 import { MARKER } from './ai/describe.js';
 
 const API = 'https://api.github.com';
@@ -27,17 +30,21 @@ export function input(env, name, fallback = '') {
 }
 
 export async function github(fetchImpl, token, method, path, { accept = 'application/vnd.github+json', body } = {}) {
-  const res = await fetchImpl(`${API}${path}`, {
-    method,
-    headers: {
-      authorization: `Bearer ${token}`,
-      accept,
-      'content-type': 'application/json',
-      'user-agent': 'pr-guard-action',
-      'x-github-api-version': '2022-11-28',
+  const res = await ghFetchWithRetry(
+    `${API}${path}`,
+    {
+      method,
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept,
+        'content-type': 'application/json',
+        'user-agent': 'pr-guard-action',
+        'x-github-api-version': '2022-11-28',
+      },
+      body: body ? JSON.stringify(body) : undefined,
     },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+    { fetchImpl },
+  );
   const text = await res.text();
   if (!res.ok) {
     const err = new Error(`GitHub API ${method} ${path} → ${res.status}`);
@@ -57,10 +64,20 @@ function parseJson(res) {
 }
 
 /** 报告 → GitHub review 请求体（纯函数，方便单测）。 */
-export function buildReview(report, { model = 'unknown', suggestion = null } = {}) {
+export function buildReview(
+  report,
+  { model = 'unknown', suggestion = null, existingFingerprints = new Set() } = {},
+) {
   const det = report.channels.deterministic.findings;
   const ai = report.channels.ai.findings;
-  const lines = [`## PR Guard · ${report.decision.status.toUpperCase()}`, '', `> ${report.decision.reason}`, ''];
+  const lines = [
+    `## PR Guard · ${report.decision.status.toUpperCase()}`,
+    '',
+    '> 本次运行结果，以此为准；历史评论保留，便于追溯。',
+    '',
+    `> ${report.decision.reason}`,
+    '',
+  ];
 
   if (det.length) {
     lines.push('**门禁（可阻断）**', '');
@@ -90,6 +107,27 @@ export function buildReview(report, { model = 'unknown', suggestion = null } = {
     lines.push(`> ⚠ AI 通道降级：${report.channels.ai.degradedReason}。门禁结论不受影响。`, '');
   }
 
+  if (report.channels.ai.truncated?.length || report.channels.ai.plan?.mode === 'tiered') {
+    const plan = report.channels.ai.plan;
+    const parts = [];
+    if (plan?.mode === 'tiered') parts.push(`PR 较大（${plan.tieredReason}），只对高风险文件逐行评审`);
+    if (report.channels.ai.truncated?.length) parts.push(`${report.channels.ai.truncated.length} 个文件超出提示词预算`);
+    lines.push(`> 注：${parts.join('；')}（确定性扫描不受影响）。`, '');
+  }
+
+  if (report.tools?.length) {
+    lines.push(
+      `> 外部工具：${report.tools.map((t) => `${t.tool} ${t.findings} 项`).join('、')}${
+        report.osv?.queried ? `；OSV 查询 ${report.osv.queried} 个依赖` : ''
+      }`,
+      '',
+    );
+  }
+
+  if (report.ignored?.length) {
+    lines.push(`> 另有 ${report.ignored.length} 项被行内 pr-guard-ignore 忽略。`, '');
+  }
+
   // PR 描述不是空的时候不覆盖作者内容，只在这里给一份可复制的建议
   if (suggestion) {
     lines.push('<details><summary>建议的 PR 描述（可直接复制）</summary>', '', suggestion, '', '</details>', '');
@@ -98,6 +136,8 @@ export function buildReview(report, { model = 'unknown', suggestion = null } = {
   lines.push(
     `<sub>模型 ${model} · 门禁 ${report.metrics.gateLatencyMs}ms · AI ${report.metrics.aiLatencyMs}ms · 由 PR Guard 生成</sub>`,
   );
+  // 记录本次审到的 head sha，下次运行据此只审新增改动
+  if (report.pr.headSha) lines.push(`<!-- pr-guard:last-sha:${report.pr.headSha} -->`);
 
   const comments = [];
   const seen = new Set();
@@ -105,12 +145,16 @@ export function buildReview(report, { model = 'unknown', suggestion = null } = {
     if (f.anchor === 'file') continue; // 文件级结论放在汇总里，避免占用无效行号
     const key = `${f.file}:${f.line}`;
     if (seen.has(key)) continue;
+    // 该条建议之前已经评论过（读旧评论按指纹判断），本轮不重复发
+    if (existingFingerprints.has(f.fingerprint)) continue;
     seen.add(key);
     comments.push({
       path: f.file,
       line: f.line,
       side: 'RIGHT',
-      body: `**[${f.severity}] ${f.title}**\n\n${f.why}\n\n**建议**：${f.fix || '—'}\n\n<sub>置信度 ${Math.round(f.confidence * 100)}% · ${f.ruleId}</sub>`,
+      body: `**[${f.severity}] ${f.title}**\n\n${f.why}\n\n**建议**：${f.fix || '—'}\n\n<sub>置信度 ${Math.round(
+        f.confidence * 100,
+      )}% · ${f.ruleId}</sub>\n\n<!-- pr-guard:fp:${f.fingerprint} -->`,
     });
     if (comments.length >= 8) break;
   }
@@ -123,6 +167,87 @@ export function buildReview(report, { model = 'unknown', suggestion = null } = {
   };
 }
 
+/**
+ * 读取本 PR 的历史行内评论，收集已经发过的建议指纹。
+ * 只读不写：不删旧评论、不改旧评论，靠「跳过已发过的」实现去重。
+ */
+async function loadExistingFingerprints(fetchImpl, token, repo, number, log) {
+  const set = new Set();
+  try {
+    for (let page = 1; page <= 3; page += 1) {
+      const res = await github(fetchImpl, token, 'GET', `/repos/${repo}/pulls/${number}/comments?per_page=100&page=${page}`);
+      const list = JSON.parse(res.text || '[]');
+      if (!Array.isArray(list) || list.length === 0) break;
+      for (const c of list) {
+        const re = /<!-- pr-guard:fp:([a-f0-9]{8,64}) -->/g;
+        let m;
+        while ((m = re.exec(String(c.body ?? '')))) set.add(m[1]);
+      }
+      if (list.length < 100) break;
+    }
+  } catch (err) {
+    log(`pr-guard: 读取历史评论失败（${err.status ?? '?'}），本轮不做去重`);
+  }
+  return set;
+}
+
+/** 从历史 review 里找上一次审到的 head sha。 */
+export async function loadLastReviewedSha(fetchImpl, token, repo, number, log) {
+  try {
+    const res = await github(fetchImpl, token, 'GET', `/repos/${repo}/pulls/${number}/reviews?per_page=100`);
+    const list = JSON.parse(res.text || '[]');
+    if (!Array.isArray(list)) return null;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const m = /<!-- pr-guard:last-sha:([0-9a-f]{7,40}) -->/.exec(String(list[i].body ?? ''));
+      if (m) return m[1];
+    }
+  } catch (err) {
+    log(`pr-guard: 读取上次审到的 sha 失败（${err.status ?? '?'}），本轮按全量处理`);
+  }
+  return null;
+}
+
+/** 把结论写成 check-run annotations，GitHub 会在 diff 里直接标出来。 */
+async function postAnnotations(fetchImpl, token, repo, report, log) {
+  if (!report.pr.headSha) return false;
+  const all = [...report.channels.deterministic.findings, ...report.channels.ai.findings].slice(0, 50);
+  if (!all.length) return false;
+
+  const annotations = all.map((f) => ({
+    path: f.file,
+    start_line: f.line,
+    end_line: f.line,
+    annotation_level: ['critical', 'high'].includes(f.severity)
+      ? 'failure'
+      : f.severity === 'medium'
+        ? 'warning'
+        : 'notice',
+    message: f.title,
+    title: f.ruleId,
+  }));
+
+  try {
+    await github(fetchImpl, token, 'POST', `/repos/${repo}/check-runs`, {
+      body: {
+        name: 'pr-guard annotations',
+        head_sha: report.pr.headSha,
+        status: 'completed',
+        conclusion: 'neutral',
+        output: {
+          title: `PR Guard · ${report.decision.status.toUpperCase()}`,
+          summary: report.decision.reason,
+          annotations,
+        },
+      },
+    });
+    return true;
+  } catch (err) {
+    // 需要 checks: write 权限；没有就跳过，不影响门禁
+    log(`pr-guard: annotations 写入失败（${err.status ?? '?'}），跳过`);
+    return false;
+  }
+}
+
 async function loadSuppressions(fetchImpl, token, repo, ref) {
   if (!repo || !ref) return [];
   try {
@@ -133,6 +258,20 @@ async function loadSuppressions(fetchImpl, token, repo, ref) {
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return []; // 文件不存在 / 无权限都当没有基线
+  }
+}
+
+/** 仓库里的 .pr-guard/rules.json：团队自己的业务规则。 */
+async function loadCustomRules(fetchImpl, token, repo, ref) {
+  if (!repo || !ref) return [];
+  try {
+    const res = await github(fetchImpl, token, 'GET', `/repos/${repo}/contents/.pr-guard%2Frules.json?ref=${ref}`);
+    const data = parseJson(res);
+    if (!data?.content) return [];
+    const parsed = JSON.parse(Buffer.from(data.content, 'base64').toString('utf8'));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
   }
 }
 
@@ -190,6 +329,62 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
     }
 
     const suppressions = await loadSuppressions(fetchImpl, token, repo, meta.base?.sha);
+    const customRules = await loadCustomRules(fetchImpl, token, repo, meta.base?.sha);
+
+    // 增量：门禁始终全量；AI 只审上次 review 之后的新改动
+    const headSha = meta.head?.sha ?? '';
+    const lastSha = await loadLastReviewedSha(fetchImpl, token, repo, number, log);
+    let aiDiff;
+    if (lastSha && headSha && lastSha !== headSha) {
+      try {
+        const cmp = await github(fetchImpl, token, 'GET', `/repos/${repo}/compare/${lastSha}...${headSha}`, {
+          accept: 'application/vnd.github.v3.diff',
+        });
+        aiDiff = cmp.text;
+        log(`pr-guard: 增量模式 ${lastSha.slice(0, 7)}...${headSha.slice(0, 7)}`);
+      } catch (err) {
+        log(`pr-guard: 取增量 diff 失败（${err.status ?? '?'}），退化为全量`);
+      }
+    } else if (lastSha && lastSha === headSha) {
+      aiDiff = '';
+      log('pr-guard: 该 commit 已审过，跳过 AI 评审');
+    }
+
+    // 上下文组装：团队约定 + 提交意图 + 文件头部 + 调用方（全部 best-effort）
+    const parsedFiles = parseUnifiedDiff(diff);
+    const commits = await loadCommitSubjects({ fetchImpl, token, repo, number });
+    let context = '';
+    let contextStats = null;
+    if (String(input(env, 'context', 'true')) === 'true') {
+      const ctx = await gatherContext({
+        fetchImpl,
+        token,
+        repo,
+        number,
+        ref: headSha,
+        files: parsedFiles,
+      });
+      context = ctx.text;
+      contextStats = ctx.stats;
+      log(
+        `pr-guard: 上下文 conventions=${ctx.stats.conventions} commits=${ctx.stats.commits} ` +
+          `fileHeads=${ctx.stats.fileHeads} callers=${ctx.stats.callers}`,
+      );
+    }
+
+    // 外部工具报告（gitleaks / semgrep）：格式 tool=path，逗号分隔
+    const toolReports = [];
+    for (const item of String(input(env, 'tool_reports', '')).split(',').map((s) => s.trim()).filter(Boolean)) {
+      const eq = item.indexOf('=');
+      if (eq <= 0) continue;
+      const tool = item.slice(0, eq);
+      const path = item.slice(eq + 1);
+      try {
+        toolReports.push({ tool, payload: JSON.parse(readFileSync(path, 'utf8')) });
+      } catch (err) {
+        log(`pr-guard: 读取 ${tool} 报告失败（${path}）：${err.message}`);
+      }
+    }
     // 支持两种配置方式：with.llm_base_url，或直接给环境变量 LLM_BASE_URL
     const baseUrl = input(env, 'llm_base_url') || env.LLM_BASE_URL || '';
     const apiKey = env.LLM_API_KEY ?? '';
@@ -214,6 +409,13 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
         aiMode: input(env, 'ai_mode', 'normal'),
         suppressions,
         timeoutMs,
+        toolReports,
+        customRules,
+        aiDiff,
+        context,
+        contextStats,
+        commits,
+        osv: String(input(env, 'osv', 'false')) === 'true',
         provider: baseUrl && apiKey ? { baseUrl, apiKey, model, api } : null,
       },
     );
@@ -246,22 +448,31 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
 
     if (String(input(env, 'post_comments', 'true')) === 'true' && (report.metrics.findingsTotal > 0)) {
       try {
+        const existingFingerprints = await loadExistingFingerprints(fetchImpl, token, repo, number, log);
         const review = buildReview(report, {
           model: report.channels.ai.model,
           suggestion: descriptionUpdated ? null : report.description?.text,
+          existingFingerprints,
         });
         await github(fetchImpl, token, 'POST', `/repos/${repo}/pulls/${number}/reviews`, { body: review });
         commentPosted = true;
-        log('pr-guard: 已发布 review comment');
+        log(
+          `pr-guard: 已发布 review comment（行内 ${review.comments.length} 条，跳过已发 ${existingFingerprints.size} 条）`,
+        );
       } catch (err) {
         // fork PR 的 token 只读，403 是预期内的；门禁仍然靠退出码生效
         log(`pr-guard: 评论发布失败（${err.status ?? '?'}），已降级为仅门禁：${err.message}`);
       }
     }
 
+    let annotationsPosted = false;
+    if (String(input(env, 'annotations', 'true')) === 'true') {
+      annotationsPosted = await postAnnotations(fetchImpl, token, repo, report, log);
+      if (annotationsPosted) log('pr-guard: 已写入 check annotations');
+    }
+
     const failOn = input(env, 'fail_on', 'block');
-    let exitCode = 0;
-    if (failOn === 'never') exitCode = 0;
+    let exitCode = 0;    if (failOn === 'never') exitCode = 0;
     else if (failOn === 'warn') exitCode = report.decision.status === 'pass' ? 0 : 1;
     else exitCode = report.decision.status === 'block' ? 1 : 0;
 
@@ -272,7 +483,7 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
       description_updated: descriptionUpdated,
     });
 
-    return { exitCode, report, commentPosted, descriptionUpdated };
+    return { exitCode, report, commentPosted, descriptionUpdated, annotationsPosted };
   } catch (err) {
     const strict = err.config === true || input(env, 'on_error', 'pass') === 'fail';
     log(`pr-guard: 接入层错误：${err.message}（on_error=${strict ? 'fail' : 'pass'}）`);

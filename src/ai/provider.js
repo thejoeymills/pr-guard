@@ -5,36 +5,49 @@
  */
 
 import { truncate } from '../lib/util.js';
+import { planPrompt } from '../lib/budget.js';
+import { getPrompt } from './prompts.js';
 
-const SYSTEM_PROMPT = `你是资深代码评审员。你会收到一个 PR 的新增代码行，以及确定性安全扫描已经发现的问题。
-规则：
-1) 只评审新增行，不要评论未改动的历史代码；
-2) 不要重复确定性扫描已报告的问题；
-3) 不要下「安全漏洞」结论，安全由专门的扫描通道负责，你只做工程判断（逻辑、边界、性能、可维护性、测试）；
-4) 每条意见必须给出 why（为什么是问题）和 suggestion（怎么改）；
-5) severity 只能是 info / low / medium；
-6) 最多 8 条，宁缺毋滥。
+const REVIEW_PROMPT = getPrompt('review');
+const SYSTEM_PROMPT = REVIEW_PROMPT.system;
 
-只输出 JSON，不要 markdown 代码块，格式：
-{"summary":"一句话结论","findings":[{"file":"路径","line":行号,"category":"logic|security|performance|maintainability|testing|style|observability|docs","severity":"info|low|medium","title":"标题","why":"原因","suggestion":"改法","confidence":0.0-1.0,"evidence":"对应代码片段"}]}`;
+/** 单文件进入提示词的默认行数上限（实际预算见 lib/budget.js）。 */
 
-export function buildUserPrompt({ pr, files, deterministic }) {
+export function buildUserPrompt({ pr, files, deterministic, context = '' }) {
+  const riskFiles = new Set(deterministic.map((d) => d.file));
+  const plan = planPrompt(files, { riskFiles });
   const redacted = new Set(
     deterministic.filter((d) => d.category === 'secret').map((d) => `${d.file}:${d.line}`),
   );
+
   const lines = [`PR: ${pr.title}`, `作者: ${pr.author}`, ''];
-  for (const f of files) {
+  for (const f of plan.included) {
+    if (f.mode === 'summary') {
+      lines.push(`### ${f.path}（+${f.addedCount}/−${f.removedCount}，未逐行发送）`, '');
+      continue;
+    }
     lines.push(`### ${f.path}`);
-    for (const l of f.added.slice(0, 400)) {
+    for (const l of f.lines) {
       // 命中密钥规则的代码行不发给模型：外发即二次泄露。
       const text = redacted.has(`${f.path}:${l.line}`) ? '[已脱敏：命中密钥规则]' : truncate(l.text, 220);
-      lines.push(`${l.line}: ${text}`);
+      // '+' 是本次新增，空格是上下文（让模型看得到改动前后）
+      lines.push(`${l.kind === 'add' ? '+' : ' '} ${l.line}: ${text}`);
     }
     lines.push('');
+  }
+
+  if (plan.mode === 'tiered') {
+    lines.push(`（本 PR 较大：${plan.tieredReason}，只对高风险文件逐行评审，其余仅看文件级摘要）`, '');
+  }
+  if (plan.truncated.length) {
+    lines.push(`（以下文件超出提示词预算，未发送：${plan.truncated.join('、')}）`, '');
   }
   if (deterministic.length) {
     lines.push('确定性扫描已报告（不要重复）：');
     for (const d of deterministic) lines.push(`- ${d.file}:${d.line} ${d.ruleId} ${d.title}`);
+  }
+  if (context) {
+    lines.push('', '## 项目上下文（只用于理解，不要直接对上下文本身提意见）', '', context);
   }
   return lines.join('\n');
 }
@@ -80,26 +93,38 @@ function extractText(payload) {
   return '';
 }
 
-async function postJson({ fetchImpl, url, apiKey, body, timeoutMs }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchImpl(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      const detail = (await res.text().catch(() => '')).slice(0, 160);
-      const err = new Error(`模型返回 HTTP ${res.status}${detail ? `：${detail}` : ''}`);
-      err.status = res.status;
-      throw err;
+async function postJson({ fetchImpl, url, apiKey, body, timeoutMs, retries = 2 }) {
+  let lastError = null;
+
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const detail = (await res.text().catch(() => '')).slice(0, 160);
+        const err = new Error(`模型返回 HTTP ${res.status}${detail ? `：${detail}` : ''}`);
+        err.status = res.status;
+        throw err;
+      }
+      return await res.json();
+    } catch (err) {
+      lastError = err;
+      // 只对限流和 5xx 退避重试；超时、鉴权、格式错误立即失败
+      const retryable = err.status === 429 || (err.status >= 500 && err.status < 600);
+      if (!retryable || attempt === retries) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    } finally {
+      clearTimeout(timer);
     }
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
   }
+
+  throw lastError ?? new Error('模型调用失败');
 }
 
 async function callChatMode({ system, user, baseUrl, apiKey, model, timeoutMs, fetchImpl }) {
@@ -196,7 +221,7 @@ export async function callModel(
 ) {
   const { data } = await chatJson({
     system: SYSTEM_PROMPT,
-    user: buildUserPrompt({ pr, files, deterministic }),
+    user: buildUserPrompt({ pr, files, deterministic, context: input.context ?? '' }),
     baseUrl,
     apiKey,
     model,
@@ -205,3 +230,5 @@ export async function callModel(
   });
   return data;
 }
+
+export { REVIEW_PROMPT };

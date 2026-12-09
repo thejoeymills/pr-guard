@@ -27,7 +27,7 @@ export function decide({ deterministic = [], ai = { findings: [], status: 'ok' }
   const aiCounts = aiAdvisory.length ? `，另有 ${aiAdvisory.length} 条 AI 建议（不影响合并）` : '';
 
   if (blocking.length) {
-    const LABEL = { secret: '密钥泄露', code: '危险代码', dependency: '依赖漏洞' };
+    const LABEL = { secret: '密钥泄露', code: '危险代码', dependency: '依赖漏洞', business: '业务规则' };
     const kinds = [...new Set(blocking.map((f) => LABEL[f.category] ?? f.category))].join('、');
     return {
       status: 'block',

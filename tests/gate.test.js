@@ -119,6 +119,25 @@ test('报告里不出现密钥原文（避免二次泄露）', async () => {
   assert.match(report.channels.deterministic.findings[0].evidence, /\*/);
 });
 
+test('文件超过 400 行：AI 提示词截断但不影响确定性扫描', async () => {
+  const lines = Array.from({ length: 401 }, (_, i) => `const v${i} = ${i};`);
+  lines[400] = "const LEAK = 'AKIA4TQ7Z2M9XKPLW3VN';"; // 第 401 行，超出 AI 的 400 行上限
+  const diff = [
+    'diff --git a/src/big.js b/src/big.js',
+    'new file mode 100644',
+    '--- /dev/null',
+    '+++ b/src/big.js',
+    `@@ -0,0 +1,${lines.length} @@`,
+    ...lines.map((l) => `+${l}`),
+  ].join('\n');
+
+  const report = await analyzePr({ ...cleanPr, id: 't-big', diff }, { aiMode: 'down' });
+
+  assert.deepEqual(report.channels.ai.truncated, ['src/big.js']);
+  assert.equal(report.decision.status, 'block', '第 401 行的密钥仍然要被确定性扫描抓到');
+  assert.equal(report.channels.deterministic.findings[0].line, 401);
+});
+
 test('报告区分两个通道的耗时，证明 AI 不参与判定', async () => {
   const report = await analyze(1042);
   assert.equal(typeof report.metrics.gateLatencyMs, 'number');

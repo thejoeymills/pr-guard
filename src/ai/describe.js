@@ -9,14 +9,14 @@
  */
 
 import { chatJson } from './provider.js';
+import { getPrompt } from './prompts.js';
 import { SECRET_RULES } from '../scanners/secrets.js';
+import { planPrompt } from '../lib/budget.js';
 import { nowMs } from '../lib/util.js';
 
 const MARKER = '<!-- pr-guard:description -->';
-
-const SYSTEM_PROMPT = `你在为一次代码提交写 PR 描述。只输出 JSON，不要 markdown 代码块：
-{"summary":"一句话说明这个 PR 做了什么","changes":[{"file":"路径","what":"这个文件改了什么"}],"tests":"测试情况与建议","risks":["风险点1","风险点2"]}
-要求：中文；基于 diff 的事实，不猜测业务背景；不要评价安全漏洞（安全由另一个系统负责）；每条 changes 不超过 40 字。`;
+const DESCRIBE_PROMPT = getPrompt('describe');
+const SYSTEM_PROMPT = DESCRIBE_PROMPT.system;
 
 function kindOf(file) {
   if (file.status === 'added') return '新增';
@@ -39,7 +39,7 @@ function symbolsOf(file) {
 }
 
 /** 本地启发式：不需要模型也能生成一份可读的描述。 */
-export function mockDescription(pr, files) {
+export function mockDescription(pr, files, commits = []) {
   const added = files.reduce((n, f) => n + f.addedCount, 0);
   const removed = files.reduce((n, f) => n + f.removedCount, 0);
   const created = files.filter((f) => f.status === 'added').length;
@@ -49,6 +49,7 @@ export function mockDescription(pr, files) {
     `本 PR 修改了 ${files.length} 个文件（+${added} / −${removed}）`,
     created ? `，其中新增 ${created} 个` : '',
     deleted ? `、删除 ${deleted} 个` : '',
+    commits.length ? `，共 ${commits.length} 个提交` : '',
     '。',
   ].join('');
 
@@ -122,18 +123,24 @@ export function redactSecrets(text) {
 
 /** 拼给模型的代码清单；命中密钥规则的行先脱敏，避免把密钥发出去。 */
 export function buildFileList(files) {
-  return files
-    .map(
-      (f) =>
-        `${f.path}（${kindOf(f)}，+${f.addedCount}/−${f.removedCount}）\n${f.added
-          .map((l) => `  ${SECRET_RULES.some((rule) => rule.match(l.text)) ? '[已脱敏：命中密钥规则]' : l.text}`)
-          .join('\n')}`,
-    )
+  const plan = planPrompt(files);
+  return plan.included
+    .map((f) => {
+      const head = `${f.path}（+${f.addedCount}/−${f.removedCount}${f.mode === 'summary' ? '，未逐行发送' : ''}）`;
+      if (f.mode === 'summary') return head;
+      const lines = f.lines
+        .map((l) => {
+          const safe = SECRET_RULES.some((rule) => rule.match(l.text)) ? '[已脱敏：命中密钥规则]' : l.text;
+          return `  ${l.kind === 'add' ? '+' : ' '} ${l.line}: ${safe}`;
+        })
+        .join('\n');
+      return `${head}\n${lines}`;
+    })
     .join('\n\n')
     .slice(0, 8000);
 }
 
-export async function generateDescription({ pr, files }, { provider = null, timeoutMs = 12000 } = {}) {
+export async function generateDescription({ pr, files, commits = [] }, { provider = null, timeoutMs = 12000 } = {}) {
   const started = nowMs();
   let data = null;
   let source = 'mock-heuristic';
@@ -141,9 +148,10 @@ export async function generateDescription({ pr, files }, { provider = null, time
   if (provider?.baseUrl && provider?.apiKey) {
     try {
       const fileList = buildFileList(files);
+      const commitText = commits.length ? `提交记录：\n${commits.map((c) => `- ${c}`).join('\n')}\n\n` : '';
       const { data: parsed } = await chatJson({
         system: SYSTEM_PROMPT,
-        user: `PR 标题：${pr.title}\nPR 描述：${pr.description || '（空）'}\n\n改动：\n${fileList}`,
+        user: `PR 标题：${pr.title}\nPR 描述：${pr.description || '（空）'}\n\n${commitText}改动：\n${fileList}`,
         baseUrl: provider.baseUrl,
         apiKey: provider.apiKey,
         model: provider.model,
@@ -158,12 +166,12 @@ export async function generateDescription({ pr, files }, { provider = null, time
   }
 
   if (!data?.summary) {
-    data = mockDescription(pr, files);
+    data = mockDescription(pr, files, commits);
     source = 'mock-heuristic';
   }
 
   const text = redactSecrets(render(data)).slice(0, 4000);
-  return { text, source, latencyMs: nowMs() - started, status: source === 'mock-heuristic' ? 'fallback' : 'ok' };
+  return { text, source, latencyMs: nowMs() - started, status: source === 'mock-heuristic' ? 'fallback' : 'ok', promptVersion: DESCRIBE_PROMPT.version };
 }
 
 export { MARKER };
