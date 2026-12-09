@@ -186,7 +186,7 @@ semgrep --config p/ci --json --quiet . > semgrep.json
 node src/cli.js --file pr.json --gitleaks leaks.json --semgrep semgrep.json --osv
 ```
 
-- gitleaks → 密钥，critical 可阻断；
+本地或 CI 安装工具：gitleaks（单文件二进制，从 releases 下载）、semgrep（pip install semgrep）。\n\n- gitleaks → 密钥，critical 可阻断；
 - semgrep → ERROR=high 可阻断、WARNING=medium 只提示；
 - OSV → 按 diff 里的依赖版本实时查询，失败跳过；
 - 工具结果只保留落在新增行上的部分。
@@ -198,7 +198,7 @@ node src/cli.js --file pr.json --gitleaks leaks.json --semgrep semgrep.json --os
    "severity": "high", "blocking": true, "why": "...", "fix": "..." }]
 ```
 
-放在 `.pr-guard/rules.json`，Action 自动加载。规则要保持正例和反例测试。
+放在 `.pr-guard/rules.json`，Action 自动加载。规则要保持「正例 + 反例」都有测试覆盖。
 
 ---
 
