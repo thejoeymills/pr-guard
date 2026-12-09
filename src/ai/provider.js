@@ -216,17 +216,18 @@ export async function chatJson({
 }
 
 export async function callModel(
-  { pr, files, deterministic },
-  { baseUrl, apiKey, model, timeoutMs = 12000, api = 'auto' },
+  { pr, files, deterministic, context = '' },
+  { baseUrl, apiKey, model, timeoutMs = 12000, api = 'auto', fetchImpl = fetch },
 ) {
   const { data } = await chatJson({
     system: SYSTEM_PROMPT,
-    user: buildUserPrompt({ pr, files, deterministic, context: input.context ?? '' }),
+    user: buildUserPrompt({ pr, files, deterministic, context }),
     baseUrl,
     apiKey,
     model,
     timeoutMs,
     api,
+    fetchImpl,
   });
   return data;
 }

@@ -53,7 +53,10 @@ function dedupe(findings) {
  * 模型超时 / 限流 / 返回脏 JSON，都降级为 { status: 'degraded', findings: [] }，
  * 门禁继续用确定性结果给出结论。
  */
-export async function runAiReview(input, { mode = 'normal', provider = null, timeoutMs = 12000 } = {}) {
+export async function runAiReview(
+  input,
+  { mode = 'normal', provider = null, timeoutMs = 12000, fetchImpl = fetch } = {},
+) {
   const started = nowMs();
   const base = {
     latencyMs: 0,
@@ -105,7 +108,7 @@ export async function runAiReview(input, { mode = 'normal', provider = null, tim
     let modelName = provider.model ?? 'unknown';
 
     for (const chunk of chunks) {
-      const raw = await callModel({ ...input, files: chunk }, { ...provider, timeoutMs });
+      const raw = await callModel({ ...input, files: chunk }, { ...provider, timeoutMs, fetchImpl });
       summary = summary || String(raw.summary ?? '').slice(0, 300);
       const guarded = guardAiFindings(raw.findings, chunk, input.deterministic);
       findings.push(...guarded.findings);
@@ -129,7 +132,7 @@ export async function runAiReview(input, { mode = 'normal', provider = null, tim
       findings: [],
       dropped: [],
       latencyMs: nowMs() - started,
-      degradedReason: `AI 通道降级：${err?.message ?? '未知错误'}`,
+      degradedReason: `${err?.message ?? '未知错误'}`,
     };
   }
 }

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildUserPrompt, chatJson } from '../src/ai/provider.js';
+import { buildUserPrompt, chatJson, callModel } from '../src/ai/provider.js';
+import { runAiReview } from '../src/ai/index.js';
 import { parseUnifiedDiff } from '../src/lib/diff.js';
 import { fixtureById } from '../src/fixtures/prs.js';
 
@@ -95,6 +96,53 @@ test('Responses 协议：chat 接口 404 时自动切到 /responses 并解析 ou
   assert.deepEqual(out.data, { ok: true });
   assert.ok(urls.some((u) => u.endsWith('/responses')));
   assert.ok(!urls.some((u) => u.includes('/chat/completions') && u.includes('/responses')));
+});
+
+test('callModel 把上下文拼进提示词，且不再出现 input is not defined', async () => {
+  let sent;
+  const fetchImpl = async (url, opts) => {
+    sent = JSON.parse(opts.body);
+    return {
+      ok: true,
+      status: 200,
+      text: async () => '',
+      json: async () => ({ choices: [{ message: { content: '{"summary":"ok","findings":[]}' } }] }),
+    };
+  };
+
+  const data = await callModel(
+    {
+      pr: { title: 't', author: 'a' },
+      files: [{ path: 'a.js', added: [{ line: 1, text: 'x' }], addedCount: 1, removedCount: 0, context: [] }],
+      deterministic: [],
+      context: '团队约定：错误处理用 Result',
+    },
+    { baseUrl: 'http://x/v1', apiKey: 'k', model: 'm', fetchImpl },
+  );
+
+  assert.equal(data.summary, 'ok');
+  const user = sent.messages.find((m) => m.role === 'user').content;
+  assert.match(user, /团队约定/);
+});
+
+test('模型报错时降级文案不重复前缀', async () => {
+  const result = await runAiReview(
+    {
+      pr: { title: 't', author: 'a' },
+      files: [{ path: 'a.js', added: [{ line: 1, text: 'x' }], addedCount: 1, removedCount: 0, context: [] }],
+      deterministic: [],
+    },
+    {
+      provider: { baseUrl: 'http://x/v1', apiKey: 'k', model: 'm' },
+      fetchImpl: async () => {
+        throw new Error('boom');
+      },
+    },
+  );
+
+  assert.equal(result.status, 'degraded');
+  assert.equal(result.degradedReason, 'boom');
+  assert.equal(result.findings.length, 0);
 });
 
 test('显式指定 responses 时不会先去试 chat', async () => {
