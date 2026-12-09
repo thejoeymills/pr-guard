@@ -24,4 +24,5 @@ jobs:
           fail_on: block
           on_error: pass
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           LLM_API_KEY: ${{ secrets.LLM_API_KEY }}

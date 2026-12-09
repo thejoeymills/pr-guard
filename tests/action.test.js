@@ -173,6 +173,21 @@ test('非 pull_request 事件直接跳过', async () => {
   assert.equal(result.skipped, true);
 });
 
+test('缺少 GITHUB_TOKEN 属于配置错误，必须显式失败（不能被 on_error 吞掉）', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'prguard-'));
+  const eventPath = join(dir, 'event.json');
+  writeFileSync(eventPath, JSON.stringify({ pull_request: { number: 7 } }));
+
+  const result = await runAction({
+    env: { GITHUB_EVENT_NAME: 'pull_request', GITHUB_EVENT_PATH: eventPath, GITHUB_REPOSITORY: 'a/b' },
+    fetchImpl: fakeFetch({ diff: '' }),
+    log: () => {},
+  });
+
+  assert.equal(result.exitCode, 1);
+  assert.match(result.error, /GITHUB_TOKEN/);
+});
+
 test('PR 正文为空时自动填写描述；已有正文时只给建议、不覆盖', async () => {
   const empty = makeEnv();
   const f1 = fakeFetch({ diff: fixtureById(1042).diff, meta: { ...META, body: '' } });

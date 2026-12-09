@@ -144,19 +144,27 @@ function setOutputs(env, values) {
 }
 
 export async function runAction({ env = process.env, fetchImpl = fetch, log = console.log } = {}) {
-  const token = env.GITHUB_TOKEN ?? env.INPUT_TOKEN ?? '';
+  const token = env.GITHUB_TOKEN || env.INPUT_GITHUB_TOKEN || '';
   const repo = env.GITHUB_REPOSITORY ?? '';
 
   // 第一行就打印，确保「job 绿但什么都没做」这种情况能被立刻发现
   log(`pr-guard: 启动 event=${env.GITHUB_EVENT_NAME ?? '(none)'} repo=${repo || '(none)'} node=${process.version}`);
 
   try {
+    // 配置错误不能静默放行，否则门禁形同虚设；这类错误无视 on_error 直接失败
+    if (!env.GITHUB_EVENT_PATH) {
+      throw Object.assign(new Error('缺少 GITHUB_EVENT_PATH（不在 GitHub Actions 环境里）'), { config: true });
+    }
+    if (!token) {
+      throw Object.assign(
+        new Error('缺少 GITHUB_TOKEN：workflow 里需要 env: GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}'),
+        { config: true },
+      );
+    }
     if (env.GITHUB_EVENT_NAME && env.GITHUB_EVENT_NAME !== 'pull_request') {
       log(`pr-guard: 跳过事件 ${env.GITHUB_EVENT_NAME}（只处理 pull_request）`);
       return { exitCode: 0, skipped: true };
     }
-    if (!env.GITHUB_EVENT_PATH) throw new Error('缺少 GITHUB_EVENT_PATH');
-    if (!token) throw new Error('缺少 GITHUB_TOKEN');
 
     const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
     const pr = event.pull_request;
@@ -260,7 +268,7 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
 
     return { exitCode, report, commentPosted, descriptionUpdated };
   } catch (err) {
-    const strict = input(env, 'on_error', 'pass') === 'fail';
+    const strict = err.config === true || input(env, 'on_error', 'pass') === 'fail';
     log(`pr-guard: 接入层错误：${err.message}（on_error=${strict ? 'fail' : 'pass'}）`);
     setOutputs(env, { decision: 'error', blocking_count: 0, exit_code: strict ? 1 : 0 });
     return { exitCode: strict ? 1 : 0, error: err.message };

@@ -31,6 +31,10 @@ inputs:
     description: '是否把 AI 建议发成 PR review comment'
     required: false
     default: 'true'
+  github_token:
+    description: '读取 PR 与发表评论用的 token。workflow 里传 secrets.GITHUB_TOKEN 或 github.token'
+    required: false
+    default: ''
   fail_on:
     description: 'block（默认，仅阻断项让 job 失败）| warn（有提示就失败）| never（只报告）'
     required: false
