@@ -52,4 +52,4 @@ outputs:
 
 runs:
   using: 'node24'
-  main: 'src/action.js'
+  main: 'src/action-main.js'

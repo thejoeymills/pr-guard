@@ -16,7 +16,6 @@
  */
 
 import { readFileSync, appendFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 import { analyzePr } from './lib/analyze.js';
 
 const API = 'https://api.github.com';
@@ -148,6 +147,9 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
   const token = env.GITHUB_TOKEN ?? env.INPUT_TOKEN ?? '';
   const repo = env.GITHUB_REPOSITORY ?? '';
 
+  // 第一行就打印，确保「job 绿但什么都没做」这种情况能被立刻发现
+  log(`pr-guard: 启动 event=${env.GITHUB_EVENT_NAME ?? '(none)'} repo=${repo || '(none)'} node=${process.version}`);
+
   try {
     if (env.GITHUB_EVENT_NAME && env.GITHUB_EVENT_NAME !== 'pull_request') {
       log(`pr-guard: 跳过事件 ${env.GITHUB_EVENT_NAME}（只处理 pull_request）`);
@@ -263,10 +265,4 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
     setOutputs(env, { decision: 'error', blocking_count: 0, exit_code: strict ? 1 : 0 });
     return { exitCode: strict ? 1 : 0, error: err.message };
   }
-}
-
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
-if (isMain) {
-  const result = await runAction();
-  if (result.exitCode) process.exitCode = result.exitCode;
 }
