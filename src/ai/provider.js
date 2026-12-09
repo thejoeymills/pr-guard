@@ -49,32 +49,61 @@ export function parseModelJson(text) {
   return JSON.parse(body.slice(start, end + 1));
 }
 
-/** 通用的一次 JSON 对话调用，供「代码评审」和「PR 描述」两个用途复用。 */
-export async function chatJson({ system, user, baseUrl, apiKey, model, timeoutMs = 12000 }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({
-        model,
-        temperature: 0.1,
-        response_format: { type: 'json_object' },
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`模型返回 HTTP ${res.status}`);
-    const payload = await res.json();
-    const text = payload?.choices?.[0]?.message?.content ?? '';
-    return parseModelJson(text);
-  } finally {
-    clearTimeout(timer);
+/**
+ * 通用的一次 JSON 对话调用，供「代码评审」和「PR 描述」两个用途复用。
+ *
+ * 兼容性处理：不少中转站不支持 response_format=json_object，会直接 400。
+ * 这里先带 response_format 试一次，失败再不带参数重试一次 —— 只对 400/422 重试，
+ * 鉴权失败、限流、超时都立刻抛出，避免把「key 错了」误判成「格式不支持」。
+ */
+export async function chatJson({
+  system,
+  user,
+  baseUrl,
+  apiKey,
+  model,
+  timeoutMs = 12000,
+  fetchImpl = fetch,
+}) {
+  const url = `${baseUrl.replace(/\/$/, '')}/chat/completions`;
+  const buildBody = (jsonMode) => ({
+    model,
+    temperature: 0.1,
+    ...(jsonMode ? { response_format: { type: 'json_object' } } : {}),
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+  });
+
+  let lastError = null;
+  for (const jsonMode of [true, false]) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetchImpl(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify(buildBody(jsonMode)),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const detail = (await res.text().catch(() => '')).slice(0, 160);
+        const err = new Error(`模型返回 HTTP ${res.status}${detail ? `：${detail}` : ''}`);
+        err.status = res.status;
+        throw err;
+      }
+      const payload = await res.json();
+      return parseModelJson(payload?.choices?.[0]?.message?.content ?? '');
+    } catch (err) {
+      lastError = err;
+      if (jsonMode && (err.status === 400 || err.status === 422)) continue;
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  throw lastError ?? new Error('模型调用失败');
 }
 
 export async function callModel({ pr, files, deterministic }, { baseUrl, apiKey, model, timeoutMs = 12000 }) {
