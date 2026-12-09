@@ -207,6 +207,18 @@ test('PR 正文为空时自动填写描述；已有正文时只给建议、不�
   assert.match(review.body, /建议的 PR 描述/);
 });
 
+test('正文是上次自动生成的（带标记）时，会覆盖更新而不是跳过', async () => {
+  const fetchImpl = fakeFetch({
+    diff: fixtureById(1042).diff,
+    meta: { ...META, body: '<!-- pr-guard:description -->\n## 旧描述\n已经过期' },
+  });
+  const result = await runAction({ env: makeEnv().env, fetchImpl, log: () => {} });
+
+  assert.equal(result.descriptionUpdated, true);
+  assert.equal(fetchImpl.patches.length, 1);
+  assert.match(fetchImpl.patches[0].body, /变更摘要/);
+});
+
 test('buildReview 不会把文件级建议塞成行内评论', () => {
   const review = buildReview(
     {

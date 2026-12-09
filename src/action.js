@@ -17,6 +17,7 @@
 
 import { readFileSync, appendFileSync } from 'node:fs';
 import { analyzePr } from './lib/analyze.js';
+import { MARKER } from './ai/describe.js';
 
 const API = 'https://api.github.com';
 const ICON = { critical: '✖', high: '✖', medium: '▲', low: '·', info: '·' };
@@ -225,14 +226,19 @@ export async function runAction({ env = process.env, fetchImpl = fetch, log = co
     let commentPosted = false;
     let descriptionUpdated = false;
 
-    // PR 描述：正文为空才自动填；作者已经写了内容就不覆盖
-    if (!String(meta.body ?? '').trim() && report.description?.text) {
+    // PR 描述：
+    //   - 正文为空 → 自动填；
+    //   - 正文是上次自动生成的（带标记）→ 覆盖更新，避免描述过期；
+    //   - 正文由人写过 → 绝不覆盖，只在评论里给建议。
+    const body = String(meta.body ?? '').trim();
+    const bodyIsOurs = body.startsWith(MARKER);
+    if ((body === '' || bodyIsOurs) && report.description?.text) {
       try {
         await github(fetchImpl, token, 'PATCH', `/repos/${repo}/pulls/${number}`, {
           body: { body: report.description.text },
         });
         descriptionUpdated = true;
-        log('pr-guard: PR 正文为空，已自动生成描述');
+        log(bodyIsOurs ? 'pr-guard: 已刷新自动生成的 PR 描述' : 'pr-guard: PR 正文为空，已自动生成描述');
       } catch (err) {
         log(`pr-guard: 自动填写描述失败（${err.status ?? '?'}），改为在评论里给建议`);
       }
