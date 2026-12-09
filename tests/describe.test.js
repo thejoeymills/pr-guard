@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateDescription, mockDescription, redactSecrets, MARKER } from '../src/ai/describe.js';
+import { generateDescription, mockDescription, redactSecrets, buildFileList, MARKER } from '../src/ai/describe.js';
 import { parseUnifiedDiff } from '../src/lib/diff.js';
 import { fixtureById } from '../src/fixtures/prs.js';
 
@@ -28,6 +28,13 @@ test('描述里不会出现密钥原文', async () => {
   const redacted = redactSecrets("const key = 'AKIA4TQ7Z2M9XKPLW3VN';");
   assert.ok(!redacted.includes('AKIA4TQ7Z2M9XKPLW3VN'));
   assert.match(redacted, /\*/);
+});
+
+test('发给模型的代码清单也会先脱敏（描述通道不能把密钥外发）', () => {
+  const fileList = buildFileList(files);
+  assert.ok(!fileList.includes('AKIA4TQ7Z2M9XKPLW3VN'), '提示词里出现了密钥原文');
+  assert.match(fileList, /已脱敏/);
+  assert.match(fileList, /console\.log/, '非敏感行应保留');
 });
 
 test('依赖变更与缺测试会写进风险提示', () => {

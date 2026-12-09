@@ -120,6 +120,19 @@ export function redactSecrets(text) {
     .join('\n');
 }
 
+/** 拼给模型的代码清单；命中密钥规则的行先脱敏，避免把密钥发出去。 */
+export function buildFileList(files) {
+  return files
+    .map(
+      (f) =>
+        `${f.path}（${kindOf(f)}，+${f.addedCount}/−${f.removedCount}）\n${f.added
+          .map((l) => `  ${SECRET_RULES.some((rule) => rule.match(l.text)) ? '[已脱敏：命中密钥规则]' : l.text}`)
+          .join('\n')}`,
+    )
+    .join('\n\n')
+    .slice(0, 8000);
+}
+
 export async function generateDescription({ pr, files }, { provider = null, timeoutMs = 12000 } = {}) {
   const started = nowMs();
   let data = null;
@@ -127,10 +140,7 @@ export async function generateDescription({ pr, files }, { provider = null, time
 
   if (provider?.baseUrl && provider?.apiKey) {
     try {
-      const fileList = files
-        .map((f) => `${f.path}（${kindOf(f)}，+${f.addedCount}/−${f.removedCount}）\n${f.added.map((l) => `  ${l.text}`).join('\n')}`)
-        .join('\n\n')
-        .slice(0, 8000);
+      const fileList = buildFileList(files);
       const { data: parsed } = await chatJson({
         system: SYSTEM_PROMPT,
         user: `PR 标题：${pr.title}\nPR 描述：${pr.description || '（空）'}\n\n改动：\n${fileList}`,
